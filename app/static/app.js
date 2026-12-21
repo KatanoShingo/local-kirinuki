@@ -1,0 +1,528 @@
+const form = document.getElementById("analyze-form");
+const analyzeBtn = document.getElementById("analyze-btn");
+const progressEl = document.getElementById("progress");
+const resultPanel = document.getElementById("result-panel");
+const historyEl = document.getElementById("history");
+let currentVideoId = null;
+let currentJobId = null;
+let pollTimer = null;
+let estimateTimer = null;
+const cancelBtn = document.getElementById("cancel-btn");
+const cancelDialog = document.getElementById("cancel-dialog");
+const modelLabels = {
+  tiny: "tiny（速い・粗い）",
+  base: "base",
+  small: "small",
+  medium: "medium",
+  "large-v3": "large-v3（高精度）",
+  "large-v3-turbo": "large-v3-turbo（標準）",
+};
+
+function setBusy(busy) {
+  analyzeBtn.disabled = busy;
+  analyzeBtn.textContent = busy ? "解析中" : "解析する";
+  cancelBtn.hidden = !busy;
+  cancelBtn.disabled = false;
+  if (!busy) {
+    currentJobId = null;
+    cancelDialog.hidden = true;
+  }
+}
+
+function watchJob(jobId) {
+  currentJobId = jobId;
+  clearInterval(pollTimer);
+  setBusy(true);
+  pollTimer = setInterval(() => pollJob(jobId), 1000);
+  pollJob(jobId);
+}
+
+function openCancelDialog() {
+  if (!currentJobId) return;
+  cancelDialog.hidden = false;
+}
+
+function closeCancelDialog() {
+  cancelDialog.hidden = true;
+}
+
+async function confirmCancel() {
+  if (!currentJobId) return;
+  cancelBtn.disabled = true;
+  closeCancelDialog();
+  progressEl.hidden = false;
+  progressEl.textContent = "解析を中断しています";
+  const response = await fetch(`/api/jobs/${currentJobId}/cancel`, { method: "POST" });
+  const payload = await response.json();
+  if (!response.ok) {
+    cancelBtn.disabled = false;
+    const detail = payload.detail || "";
+    progressEl.textContent = !detail || detail === "Not Found"
+      ? "中断できませんでした。ページを再読み込みしてから、もう一度試してください。"
+      : detail;
+    return;
+  }
+  pollJob(currentJobId);
+}
+
+function statusLabel(entry) {
+  if (!entry) return "不明";
+  if (entry.status === "ok") return entry.detail || "取得できました";
+  if (entry.status === "failed") return entry.detail || "取得できませんでした";
+  return entry.detail || entry.status;
+}
+
+function watchUrl(videoId, start) {
+  const t = Math.max(0, Math.floor(start || 0));
+  return `https://www.youtube.com/watch?v=${videoId}&t=${t}s`;
+}
+
+async function loadHistory() {
+  const items = await fetch("/api/analyses").then((res) => res.json());
+  if (!items.length) {
+    historyEl.innerHTML = `<p class="hint">まだ解析結果はありません。</p>`;
+    return;
+  }
+  historyEl.innerHTML = items.map((item) => `
+    <div class="history-item">
+      <div>
+        <strong>${escapeHtml(item.title || item.video_id)}</strong>
+        <div class="meta">${escapeHtml(item.video_id)}</div>
+      </div>
+      <div class="row">
+        <button type="button" class="small" data-open="${item.video_id}">開く</button>
+        <button type="button" class="small ghost" data-delete="${item.video_id}">削除</button>
+      </div>
+    </div>
+  `).join("");
+}
+
+function renderResult(data) {
+  currentVideoId = data.video_id;
+  resultPanel.hidden = false;
+  document.getElementById("result-title").textContent = data.title || data.video_id;
+  document.getElementById("result-meta").textContent = [
+    data.video_id,
+    data.model_info ? `文字起こし: ${data.model_info}` : "文字起こしなし",
+  ].join(" / ");
+  document.getElementById("open-video").href = data.watch_url || watchUrl(data.video_id, 0);
+
+  const labels = { audio: "音声", chat: "チャット", comments: "通常コメント", transcript: "文字起こし" };
+  document.getElementById("source-status").innerHTML = Object.entries(labels).map(([key, label]) => {
+    const entry = (data.source_status || {})[key] || {};
+    return `<div class="chip ${entry.status || ""}"><strong>${label}</strong><div class="meta">${escapeHtml(statusLabel(entry))}</div></div>`;
+  }).join("");
+
+  currentAnalysis = data;
+  renderChatChart(data);
+  renderSuperchats(data);
+  if (
+    !data.superchat_checked
+    && ((data.source_status || {}).chat || {}).status === "ok"
+    && !superchatAttempted.has(data.video_id)
+  ) {
+    refreshSuperchats(data.video_id);
+  }
+
+  const highlights = data.highlights || [];
+  document.getElementById("highlights").innerHTML = highlights.length
+    ? highlights.map((item) => cardHtml(data.video_id, item, true)).join("")
+    : `<p class="hint">見どころ候補は見つかりませんでした。</p>`;
+}
+
+function renderSuperchats(data) {
+  const list = document.getElementById("superchats");
+  const countEl = document.getElementById("superchat-count");
+  const items = data.superchats || [];
+  if (!data.superchat_checked) {
+    countEl.textContent = "";
+    const failure = superchatFailures.get(data.video_id);
+    if (failure) {
+      showSuperchatFailure(data.video_id, failure);
+    } else {
+      list.innerHTML = `<p class="hint">スーパーチャットの情報を確認しています…</p>`;
+    }
+    return;
+  }
+  countEl.textContent = items.length ? `${items.length} 件` : "";
+  if (!items.length) {
+    list.innerHTML = `<p class="hint">このアーカイブにスーパーチャットはありません。</p>`;
+    return;
+  }
+  list.innerHTML = items.map((item) => `
+    <a class="super" href="${watchUrl(data.video_id, item.t - CHAT_LAG_SEC)}" target="_blank" rel="noreferrer">
+      <span class="super-time">${formatClock(item.t)}</span>
+      <span class="super-amount">${escapeHtml(item.amount || "金額不明")}</span>
+      <span class="super-text">${escapeHtml(item.text)}</span>
+    </a>`).join("");
+}
+
+const superchatAttempted = new Set();
+const superchatFailures = new Map();
+
+function showSuperchatFailure(videoId, message) {
+  const list = document.getElementById("superchats");
+  list.innerHTML = `
+    <div class="notice">
+      <p>${escapeHtml(message)}</p>
+      <button type="button" class="small" id="superchat-retry">再試行</button>
+    </div>`;
+  document.getElementById("superchat-retry").addEventListener("click", () => refreshSuperchats(videoId));
+}
+
+async function refreshSuperchats(videoId) {
+  const list = document.getElementById("superchats");
+  superchatAttempted.add(videoId);
+  superchatFailures.delete(videoId);
+  list.innerHTML = `<p class="hint">スーパーチャットの情報を確認しています…</p>`;
+  const response = await fetch(`/api/analyses/${videoId}/chat/refresh`, { method: "POST" });
+  if (!response.ok) {
+    const payload = await response.json().catch(() => ({}));
+    superchatFailures.set(videoId, payload.detail || "スーパーチャットを確認できませんでした");
+    if (currentVideoId === videoId) showSuperchatFailure(videoId, superchatFailures.get(videoId));
+    return;
+  }
+  if (currentVideoId !== videoId) return;
+  const data = await fetch(`/api/analyses/${videoId}`).then((res) => res.json());
+  if (currentVideoId !== videoId) return;
+  renderResult(data);
+}
+
+const CHART_HEIGHT = 190;
+const CHAT_LAG_SEC = 10;
+const CHART_LABELED_RANKS = 5;
+let currentAnalysis = null;
+
+function formatClock(seconds) {
+  const total = Math.max(0, Math.floor(seconds));
+  const h = Math.floor(total / 3600);
+  const m = Math.floor((total % 3600) / 60);
+  const s = total % 60;
+  const mm = h ? String(m).padStart(2, "0") : String(m);
+  return `${h ? `${h}:` : ""}${mm}:${String(s).padStart(2, "0")}`;
+}
+
+function niceMax(value) {
+  if (value <= 0) return 1;
+  const exp = 10 ** Math.floor(Math.log10(value));
+  const step = [1, 2, 5, 10].find((n) => n * exp >= value);
+  return step * exp;
+}
+
+function renderChatChart(data) {
+  const el = document.getElementById("chat-chart");
+  const timeline = data.chat_timeline || {};
+  const bins = timeline.bins || [];
+  const binSec = timeline.bin_sec || 0;
+  if (!bins.length || !binSec) {
+    el.innerHTML = `<p class="hint">チャットが取得できていないため、グラフはありません。</p>`;
+    return;
+  }
+
+  const width = Math.max(320, el.clientWidth);
+  const pad = { l: 40, r: 10, t: 20, b: 24 };
+  const span = bins.length * binSec;
+  const yMax = niceMax(Math.max(...bins.map((b) => b.count)));
+  const x = (t) => pad.l + (t / span) * (width - pad.l - pad.r);
+  const y = (v) => pad.t + (1 - v / yMax) * (CHART_HEIGHT - pad.t - pad.b);
+  const base = y(0);
+
+  const areaPath = (key) => {
+    const points = bins.map((b) => `${x(b.t + binSec / 2).toFixed(1)},${y(b[key]).toFixed(1)}`);
+    return `M${x(binSec / 2).toFixed(1)},${base} L${points.join(" L")} L${x(span - binSec / 2).toFixed(1)},${base} Z`;
+  };
+
+  const yTicks = [0, yMax / 2, yMax].map((v) => `
+    <line class="grid" x1="${pad.l}" x2="${width - pad.r}" y1="${y(v)}" y2="${y(v)}" />
+    <text class="axis" x="${pad.l - 6}" y="${y(v) + 4}" text-anchor="end">${Math.round(v)}</text>`).join("");
+
+  const xStep = [300, 600, 900, 1800, 3600, 7200].find((s) => span / s <= 8) || 7200;
+  const xTicks = [];
+  for (let t = 0; t <= span; t += xStep) {
+    xTicks.push(`<text class="axis" x="${x(t)}" y="${CHART_HEIGHT - 6}" text-anchor="middle">${formatClock(t)}</text>`);
+  }
+
+  const markers = (data.highlights || []).map((item) => {
+    const at = item.peak ?? item.start ?? 0;
+    const top = item.rank <= CHART_LABELED_RANKS;
+    return `
+      <g class="marker${top ? " top" : ""}" data-start="${item.start ?? at}">
+        <title>#${item.rank} ${escapeHtml(item.label || "")}</title>
+        <line x1="${x(at)}" x2="${x(at)}" y1="${pad.t - 4}" y2="${base}" />
+        ${top ? `<text x="${x(at)}" y="${pad.t - 8}" text-anchor="middle">${item.rank}</text>` : ""}
+      </g>`;
+  }).join("");
+
+  const supers = (data.superchats || []).map((item) => {
+    const cx = x(Math.min(item.t, span));
+    return `
+      <g class="super-marker" data-t="${item.t}">
+        <title>${formatClock(item.t)} ${escapeHtml(item.amount || "")} ${escapeHtml(item.text)}</title>
+        <path d="M${cx},${base - 9} L${cx + 5},${base - 4} L${cx},${base + 1} L${cx - 5},${base - 4} Z" />
+      </g>`;
+  }).join("");
+
+  el.innerHTML = `
+    <svg width="${width}" height="${CHART_HEIGHT}" role="img" aria-label="チャット数の推移">
+      ${yTicks}
+      <path class="area-count" d="${areaPath("count")}" />
+      <path class="area-react" d="${areaPath("reactions")}" />
+      ${xTicks.join("")}
+      ${markers}
+      ${supers}
+      <line class="cursor" y1="${pad.t}" y2="${base}" hidden />
+    </svg>
+    <div class="chart-tip" hidden></div>
+    <p class="chart-note">${binSec}秒ごとの件数です。グラフをクリックすると、その少し前からYouTubeで再生します。</p>
+  `;
+
+  const svg = el.querySelector("svg");
+  const cursor = el.querySelector(".cursor");
+  const tip = el.querySelector(".chart-tip");
+  const binAt = (event) => {
+    const rect = svg.getBoundingClientRect();
+    const t = ((event.clientX - rect.left - pad.l) / (width - pad.l - pad.r)) * span;
+    if (t < 0 || t > span) return null;
+    return bins[Math.min(bins.length - 1, Math.floor(t / binSec))];
+  };
+
+  svg.addEventListener("mousemove", (event) => {
+    const bin = binAt(event);
+    if (!bin) {
+      cursor.setAttribute("hidden", "");
+      tip.hidden = true;
+      return;
+    }
+    const cx = x(bin.t + binSec / 2);
+    cursor.removeAttribute("hidden");
+    cursor.setAttribute("x1", cx);
+    cursor.setAttribute("x2", cx);
+    tip.hidden = false;
+    tip.innerHTML = `<strong>${formatClock(bin.t)}</strong> チャット ${bin.count} 件 / 反応 ${bin.reactions} 件`;
+    const tipWidth = tip.offsetWidth;
+    tip.style.left = `${Math.min(Math.max(cx - tipWidth / 2, 0), width - tipWidth)}px`;
+  });
+  svg.addEventListener("mouseleave", () => {
+    cursor.setAttribute("hidden", "");
+    tip.hidden = true;
+  });
+  svg.addEventListener("click", (event) => {
+    const superMarker = event.target.closest(".super-marker");
+    if (superMarker) {
+      window.open(watchUrl(data.video_id, Number(superMarker.dataset.t) - CHAT_LAG_SEC), "_blank", "noreferrer");
+      return;
+    }
+    const marker = event.target.closest(".marker");
+    if (marker) {
+      window.open(watchUrl(data.video_id, Number(marker.dataset.start)), "_blank", "noreferrer");
+      return;
+    }
+    const bin = binAt(event);
+    if (bin) window.open(watchUrl(data.video_id, bin.t - CHAT_LAG_SEC), "_blank", "noreferrer");
+  });
+}
+
+let resizeTimer = null;
+window.addEventListener("resize", () => {
+  clearTimeout(resizeTimer);
+  resizeTimer = setTimeout(() => {
+    if (currentAnalysis && !resultPanel.hidden) renderChatChart(currentAnalysis);
+  }, 150);
+});
+
+function cardHtml(videoId, item, ranked) {
+  const start = item.start == null ? 0 : (item.start ?? Math.max(0, (item.peak ?? item.start) - 15));
+  const url = watchUrl(videoId, start);
+  const reasons = (item.reasons || []).map((reason) => `<span>${escapeHtml(reason)}</span>`).join("");
+  const transcript = (item.transcript || []).map((seg) => `<div><span class="ts">${escapeHtml(seg.label || "")}</span>${escapeHtml(seg.text)}</div>`).join("");
+  const text = item.text ? `<div>${escapeHtml(item.text)}</div>` : transcript;
+  return `
+    <article class="hit">
+      <div class="hit-time">
+        ${ranked ? `<span class="hit-rank">#${item.rank}</span>` : ""}
+        <a class="hit-ts" href="${url}" target="_blank" rel="noreferrer">${escapeHtml(item.label || "")}</a>
+        ${item.source ? `<span class="hit-source">${sourceLabel(item.source)}</span>` : ""}
+      </div>
+      <div class="hit-body">
+        ${reasons ? `<div class="reasons">${reasons}</div>` : ""}
+        ${text ? `<div class="quote">${text}</div>` : ""}
+        <div class="hit-actions"><a class="button small" href="${url}" target="_blank" rel="noreferrer">YouTubeで確認</a></div>
+      </div>
+    </article>
+  `;
+}
+
+function sourceLabel(source) {
+  return { transcript: "文字起こし", comments: "コメント欄", chat: "チャット" }[source] || source;
+}
+
+function escapeHtml(value) {
+  return String(value ?? "")
+    .replaceAll("&", "&amp;")
+    .replaceAll("<", "&lt;")
+    .replaceAll(">", "&gt;")
+    .replaceAll('"', "&quot;");
+}
+
+async function pollJob(jobId) {
+  const job = await fetch(`/api/jobs/${jobId}`).then((res) => res.json());
+  progressEl.hidden = false;
+  progressEl.textContent = job.message || job.stage;
+  if (job.status === "done") {
+    clearInterval(pollTimer);
+    setBusy(false);
+    const data = await fetch(`/api/analyses/${job.video_id}`).then((res) => res.json());
+    renderResult(data);
+    await loadHistory();
+    return;
+  }
+  if (job.status === "error") {
+    clearInterval(pollTimer);
+    setBusy(false);
+    progressEl.textContent = `失敗: ${job.message}`;
+    return;
+  }
+  if (job.status === "cancelled") {
+    clearInterval(pollTimer);
+    setBusy(false);
+    progressEl.textContent = job.message || "解析を中断しました";
+  }
+}
+
+form.addEventListener("submit", async (event) => {
+  event.preventDefault();
+  const body = new FormData();
+  body.append("url", document.getElementById("url").value.trim());
+  body.append("model", document.getElementById("model").value);
+  for (const key of ["audio", "chat", "comments"]) {
+    const file = document.getElementById(key).files[0];
+    if (file) body.append(key, file);
+  }
+  progressEl.hidden = false;
+  progressEl.textContent = "解析を開始しています";
+  setBusy(true);
+  const response = await fetch("/api/analyze", { method: "POST", body });
+  const payload = await response.json();
+  if (!response.ok) {
+    setBusy(false);
+    progressEl.textContent = payload.detail || "開始できませんでした";
+    return;
+  }
+  if (payload.already_running) {
+    progressEl.textContent = payload.message || "いま別の解析が進んでいます";
+  }
+  watchJob(payload.job_id);
+});
+
+document.getElementById("search-form").addEventListener("submit", async (event) => {
+  event.preventDefault();
+  if (!currentVideoId) return;
+  const q = document.getElementById("query").value.trim();
+  const scope = document.getElementById("search-scope").value;
+  const note = document.getElementById("comment-search-note");
+  if ((scope === "comments" || scope === "all") && currentVideoId) {
+    const current = await fetch(`/api/analyses/${currentVideoId}`).then((res) => res.json());
+    if (!current.comment_texts || !current.comment_texts.length) {
+      note.hidden = false;
+      note.textContent = "コメント欄全体を取得しています";
+      const refreshed = await fetch(`/api/analyses/${currentVideoId}/comments/refresh`, { method: "POST" });
+      const refreshedPayload = await refreshed.json();
+      if (!refreshed.ok) {
+        note.textContent = refreshedPayload.detail || "コメント欄を取得できませんでした。保存済みの時刻付きコメントだけ検索します。";
+      } else {
+        note.textContent = refreshedPayload.detail || `コメント ${refreshedPayload.count} 件を保存しました`;
+      }
+    } else {
+      note.hidden = true;
+    }
+  } else {
+    note.hidden = true;
+  }
+  const data = await fetch(`/api/analyses/${currentVideoId}/search?q=${encodeURIComponent(q)}&scope=${encodeURIComponent(scope)}`).then((res) => res.json());
+  const hits = data.hits || [];
+  document.getElementById("search-hits").innerHTML = hits.length
+    ? hits.map((hit) => cardHtml(currentVideoId, { ...hit, reasons: [`一致: ${(hit.queries || []).join(", ")}`] }, false)).join("")
+    : `<p class="hint">一致するコメントや発言はありません。</p>`;
+});
+
+historyEl.addEventListener("click", async (event) => {
+  const openId = event.target.dataset.open;
+  const deleteId = event.target.dataset.delete;
+  if (openId) {
+    const data = await fetch(`/api/analyses/${openId}`).then((res) => res.json());
+    renderResult(data);
+  }
+  if (deleteId) {
+    await fetch(`/api/analyses/${deleteId}`, { method: "DELETE" });
+    if (currentVideoId === deleteId) resultPanel.hidden = true;
+    await loadHistory();
+  }
+});
+
+async function loadSystemInfo() {
+  const info = await fetch("/api/system").then((res) => res.json());
+  document.getElementById("gpu-label").textContent = info.label || info.gpu_name || "不明";
+  const select = document.getElementById("model");
+  select.innerHTML = (info.models || []).map((name) => {
+    const selected = name === info.default_model ? " selected" : "";
+    return `<option value="${name}"${selected}>${modelLabels[name] || name}</option>`;
+  }).join("");
+}
+
+async function refreshEstimate() {
+  const url = document.getElementById("url").value.trim();
+  const model = document.getElementById("model").value;
+  const etaEl = document.getElementById("eta-label");
+  if (!url) {
+    etaEl.textContent = "URLを入れると表示します";
+    return;
+  }
+  etaEl.textContent = "予測時間を計算しています";
+  const response = await fetch(`/api/estimate?url=${encodeURIComponent(url)}&model=${encodeURIComponent(model)}`);
+  const payload = await response.json();
+  if (!response.ok) {
+    etaEl.textContent = payload.detail || "予測できませんでした";
+    return;
+  }
+  const minutes = Math.round((payload.duration || 0) / 60);
+  etaEl.textContent = `${payload.eta_label}（動画 ${minutes}分 / ${payload.model}）`;
+}
+
+function scheduleEstimate() {
+  clearTimeout(estimateTimer);
+  estimateTimer = setTimeout(() => {
+    refreshEstimate().catch(() => {
+      document.getElementById("eta-label").textContent = "予測できませんでした";
+    });
+  }, 400);
+}
+
+document.getElementById("url").addEventListener("input", scheduleEstimate);
+document.getElementById("model").addEventListener("change", scheduleEstimate);
+
+async function resumeActiveJob() {
+  const active = await fetch("/api/jobs/active").then((res) => res.json());
+  if (active.job_id) {
+    progressEl.hidden = false;
+    progressEl.textContent = active.message || "解析中です";
+    watchJob(active.job_id);
+  }
+}
+
+cancelBtn.addEventListener("click", openCancelDialog);
+document.getElementById("cancel-no").addEventListener("click", closeCancelDialog);
+document.getElementById("cancel-yes").addEventListener("click", () => {
+  confirmCancel().catch(() => {
+    cancelBtn.disabled = false;
+    progressEl.textContent = "中断できませんでした";
+  });
+});
+cancelDialog.addEventListener("click", (event) => {
+  if (event.target === cancelDialog) closeCancelDialog();
+});
+
+loadSystemInfo().catch(() => {
+  document.getElementById("gpu-label").textContent = "GPU情報を取得できませんでした";
+});
+loadHistory();
+resumeActiveJob();

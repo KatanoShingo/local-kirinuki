@@ -1,0 +1,48 @@
+from app.storage import Storage
+
+
+def test_save_and_reload_analysis(tmp_data):
+    store = Storage(tmp_data / "kirinuki.db")
+    store.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "テスト配信",
+            "duration": 120.0,
+            "status": "done",
+            "source_status": {"audio": {"status": "ok"}, "chat": {"status": "failed"}},
+            "model_info": "large-v3-turbo/cuda",
+            "highlights": [{"peak": 12.0, "reasons": ["チャット急増"]}],
+            "transcript": [{"start": 10.0, "end": 14.0, "text": "こんにちは"}],
+            "chat": [{"t": 12.0, "text": "草"}],
+            "comments": [{"t": 12.0, "text": "0:12"}],
+        }
+    )
+    loaded = store.get_analysis("dQw4w9wgGcQ")
+    assert loaded["title"] == "テスト配信"
+    assert loaded["transcript"][0]["text"] == "こんにちは"
+    assert loaded["chat"][0]["text"] == "草"
+    assert "author" not in loaded["chat"][0]
+
+
+def test_list_and_delete(tmp_data):
+    store = Storage(tmp_data / "kirinuki.db")
+    store.save_analysis(
+        {
+            "video_id": "aaaaaaaaaaa",
+            "url": "https://youtu.be/aaaaaaaaaaa",
+            "title": "A",
+            "duration": 10,
+            "status": "done",
+            "source_status": {},
+            "model_info": "",
+            "highlights": [],
+            "transcript": [],
+            "chat": [],
+            "comments": [],
+        }
+    )
+    assert len(store.list_analyses()) == 1
+    store.delete_analysis("aaaaaaaaaaa")
+    assert store.get_analysis("aaaaaaaaaaa") is None
+    assert store.list_analyses() == []

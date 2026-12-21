@@ -1,0 +1,25 @@
+{
+  "comments": [
+    {
+      "id": "c1",
+      "text": "神回 1:30 と 12:34",
+      "author": "コメント主",
+      "timestamp": 1700000000,
+      "parent": "root"
+    },
+    {
+      "id": "c2",
+      "text": "投稿しただけ コメント",
+      "author": "別の人",
+      "timestamp": 1700000100,
+      "parent": "root"
+    },
+    {
+      "id": "c3",
+      "text": "範囲外 9:99:99",
+      "author": "範囲外",
+      "timestamp": 1700000200,
+      "parent": "root"
+    }
+  ]
+}

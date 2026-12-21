@@ -1,0 +1,129 @@
+import json
+from pathlib import Path
+
+from app.sources import (
+    SourceResult,
+    extract_video_id,
+    load_chat_file,
+    load_comments_file,
+    merge_source_results,
+    youtube_watch_url,
+)
+
+
+FIXTURES = Path(__file__).parent / "fixtures"
+
+
+def test_extract_video_id_from_watch_url():
+    assert extract_video_id("https://www.youtube.com/watch?v=dQw4w9wgGcQ") == "dQw4w9wgGcQ"
+
+
+def test_extract_video_id_from_short_and_live_urls():
+    assert extract_video_id("https://youtu.be/dQw4w9wgGcQ") == "dQw4w9wgGcQ"
+    assert extract_video_id("https://www.youtube.com/live/dQw4w9wgGcQ") == "dQw4w9wgGcQ"
+
+
+def test_extract_video_id_rejects_non_youtube():
+    try:
+        extract_video_id("https://example.com/watch?v=dQw4w9wgGcQ")
+    except ValueError as exc:
+        assert "YouTube" in str(exc)
+    else:
+        raise AssertionError("expected ValueError")
+
+
+def test_youtube_watch_url_includes_start_seconds():
+    assert youtube_watch_url("dQw4w9wgGcQ", 83) == "https://www.youtube.com/watch?v=dQw4w9wgGcQ&t=83s"
+
+
+def test_load_chat_uses_video_offset_and_drops_authors():
+    messages = load_chat_file(FIXTURES / "chat_sample.jsonl")
+    assert [m["t"] for m in messages] == [12.5, 18.0, 19.0]
+    assert messages[0]["text"] == "きたあああ"
+    assert messages[2]["text"] == "ナイス"
+    assert "author" not in messages[0]
+    assert all("author" not in m for m in messages)
+
+
+def test_load_chat_marks_superchat_with_amount(tmp_path):
+    path = tmp_path / "chat.jsonl"
+    rows = [
+        {"replayChatItemAction": {"videoOffsetTimeMsec": "30000", "actions": [{"addChatItemAction": {"item": {"liveChatPaidMessageRenderer": {
+            "purchaseAmountText": {"simpleText": "¥1,000"},
+            "message": {"runs": [{"text": "応援してます"}]},
+            "authorName": {"simpleText": "視聴者D"},
+        }}}}]}},
+        {"replayChatItemAction": {"videoOffsetTimeMsec": "40000", "actions": [{"addChatItemAction": {"item": {"liveChatPaidStickerRenderer": {
+            "purchaseAmountText": {"simpleText": "¥200"},
+            "authorName": {"simpleText": "視聴者E"},
+        }}}}]}},
+    ]
+    path.write_text("\n".join(json.dumps(row, ensure_ascii=False) for row in rows), encoding="utf-8")
+    messages = load_chat_file(path)
+    assert messages[0] == {"t": 30.0, "text": "応援してます", "kind": "superchat", "amount": "¥1,000"}
+    assert messages[1]["kind"] == "superchat"
+    assert messages[1]["amount"] == "¥200"
+    assert all("author" not in m for m in messages)
+
+
+def test_load_chat_fixture_superchat_has_kind():
+    messages = load_chat_file(FIXTURES / "chat_sample.jsonl")
+    assert messages[2]["kind"] == "superchat"
+    assert "kind" not in messages[0]
+
+
+def test_load_comments_extracts_body_timestamps_not_posted_time():
+    mentions = load_comments_file(FIXTURES / "comments_sample.json", duration=3600)
+    times = sorted(m["t"] for m in mentions)
+    assert times == [90.0, 754.0]
+    assert all("author" not in m for m in mentions)
+
+
+def test_load_comments_drops_out_of_range_timestamps():
+    mentions = load_comments_file(FIXTURES / "comments_sample.json", duration=100)
+    assert [m["t"] for m in mentions] == [90.0]
+
+
+def test_load_comment_records_keeps_comments_without_timestamps():
+    from app.sources import load_comment_records
+
+    records = load_comment_records(FIXTURES / "comments_sample.json", duration=3600)
+    texts = [item["text"] for item in records]
+    assert "投稿しただけ コメント" in texts
+    assert all("author" not in item for item in records)
+    timed = next(item for item in records if "1:30" in item["text"])
+    assert timed["timestamps"] == [90.0, 754.0]
+
+
+def test_merge_keeps_failed_and_empty_distinct():
+    fetched = {
+        "audio": SourceResult(status="failed", detail="取得できませんでした"),
+        "chat": SourceResult(status="ok", items=[]),
+        "comments": SourceResult(status="ok", items=[{"t": 10.0, "text": "12:00"}]),
+    }
+    uploaded = {
+        "audio": SourceResult(status="ok", path="clip.wav"),
+    }
+    merged = merge_source_results(fetched, uploaded)
+    assert merged["audio"].status == "ok"
+    assert merged["chat"].status == "ok"
+    assert merged["chat"].items == []
+    assert merged["comments"].status == "ok"
+
+
+def test_bot_check_error_is_explained_in_japanese():
+    from app.sources import describe_fetch_error
+
+    message = describe_fetch_error(
+        "チャット",
+        Exception("ERROR: [youtube] abc: Sign in to confirm you're not a bot. This helps protect our community."),
+    )
+    assert "ボット" in message
+    assert "待って" in message
+    assert "Sign in" not in message
+
+
+def test_other_fetch_errors_keep_detail():
+    from app.sources import describe_fetch_error
+
+    assert describe_fetch_error("音声", Exception("boom")) == "音声を取得できませんでした: boom"

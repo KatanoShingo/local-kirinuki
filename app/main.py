@@ -1,0 +1,252 @@
+from __future__ import annotations
+
+import shutil
+from pathlib import Path
+
+from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi.responses import FileResponse
+from fastapi.staticfiles import StaticFiles
+
+from app.config import HOST, PORT, data_dir, db_path, work_dir
+from app.estimate import estimate_analysis_seconds, format_eta
+from app.hardware import detect_runtime
+from app.highlights import align_highlight_starts, chat_timeline, search_chat, search_comments, search_transcript, split_queries
+from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job
+from app.sources import (
+    describe_fetch_error,
+    extract_video_id,
+    fetch_chat,
+    fetch_comments,
+    fetch_metadata,
+    mentions_from_records,
+    youtube_watch_url,
+)
+from app.storage import Storage
+from app.timeutil import format_timestamp
+from app.transcribe import DEFAULT_CPU_MODEL, DEFAULT_CUDA_MODEL, WHISPER_MODELS, normalize_model_name
+
+STATIC_DIR = Path(__file__).resolve().parent / "static"
+
+
+def create_app(store: Storage | None = None) -> FastAPI:
+    storage = store or Storage(db_path())
+    app = FastAPI(title="見どころチェッカー", docs_url=None, redoc_url=None)
+    app.mount("/static", StaticFiles(directory=STATIC_DIR), name="static")
+
+    @app.get("/")
+    def index():
+        return FileResponse(STATIC_DIR / "index.html")
+
+    @app.get("/api/health")
+    def health():
+        return {"ok": True, "host": HOST, "port": PORT}
+
+    @app.get("/api/system")
+    def system_info():
+        runtime = detect_runtime()
+        default_model = DEFAULT_CUDA_MODEL if runtime["device"] == "cuda" else DEFAULT_CPU_MODEL
+        return {
+            **runtime,
+            "language": "ja",
+            "language_label": "日本語のみ",
+            "models": list(WHISPER_MODELS),
+            "default_model": default_model,
+        }
+
+    @app.get("/api/estimate")
+    def estimate(url: str, model: str = ""):
+        try:
+            video_id = extract_video_id(url)
+            model_name = normalize_model_name(model or None)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        runtime = detect_runtime()
+        try:
+            meta = fetch_metadata(video_id)
+        except Exception as exc:  # noqa: BLE001
+            raise HTTPException(status_code=502, detail=describe_fetch_error("動画情報", exc)) from exc
+        duration = float(meta.get("duration") or 0)
+        eta_seconds = estimate_analysis_seconds(duration, model_name, runtime["device"])
+        return {
+            "video_id": video_id,
+            "title": meta.get("title") or video_id,
+            "duration": duration,
+            "model": model_name,
+            "device": runtime["device"],
+            "eta_seconds": eta_seconds,
+            "eta_label": format_eta(eta_seconds),
+        }
+
+    @app.get("/api/analyses")
+    def list_analyses():
+        return storage.list_analyses()
+
+    @app.get("/api/analyses/{video_id}")
+    def get_analysis(video_id: str):
+        payload = storage.get_analysis(video_id)
+        if not payload:
+            raise HTTPException(status_code=404, detail="解析結果がありません")
+        payload["watch_url"] = youtube_watch_url(video_id)
+        payload["highlights"] = align_highlight_starts(
+            payload.get("highlights") or [],
+            payload.get("transcript") or [],
+        )
+        payload["chat_timeline"] = chat_timeline(payload.get("chat") or [], payload.get("duration"))
+        payload["superchats"] = [
+            {"t": item["t"], "text": item["text"], "amount": item.get("amount") or ""}
+            for item in payload.get("chat") or []
+            if item.get("kind") == "superchat"
+        ]
+        return payload
+
+    @app.delete("/api/analyses/{video_id}")
+    def delete_analysis(video_id: str):
+        storage.delete_analysis(video_id)
+        return {"ok": True}
+
+    @app.get("/api/analyses/{video_id}/search")
+    def search_analysis(video_id: str, q: str = "", scope: str = "all"):
+        payload = storage.get_analysis(video_id)
+        if not payload:
+            raise HTTPException(status_code=404, detail="解析結果がありません")
+        queries = split_queries(q)
+        hits: list[dict] = []
+        if scope in {"all", "transcript"}:
+            hits.extend(search_transcript(payload["transcript"], queries))
+        if scope in {"all", "comments"}:
+            records = payload.get("comment_texts") or [
+                {"text": item["text"], "timestamps": [item["t"]]} for item in payload.get("comments") or []
+            ]
+            hits.extend(search_comments(records, queries))
+        if scope in {"all", "chat"}:
+            hits.extend(search_chat(payload.get("chat") or [], queries))
+        for hit in hits:
+            start = hit.get("start")
+            hit["watch_url"] = youtube_watch_url(video_id, max(0, start - 8) if start is not None else None)
+            if start is not None:
+                hit["label"] = format_timestamp(start)
+        return {
+            "video_id": video_id,
+            "query": q,
+            "scope": scope,
+            "hits": hits,
+            "comment_texts_saved": bool(payload.get("comment_texts")),
+        }
+
+    @app.post("/api/analyses/{video_id}/chat/refresh")
+    def refresh_chat(video_id: str):
+        payload = storage.get_analysis(video_id)
+        if not payload:
+            raise HTTPException(status_code=404, detail="解析結果がありません")
+        chat_dir = work_dir() / video_id / "chat-refresh"
+        result = fetch_chat(video_id, chat_dir)
+        shutil.rmtree(chat_dir, ignore_errors=True)
+        if result.status != "ok":
+            raise HTTPException(status_code=502, detail=result.detail or "チャットを取得できませんでした")
+        items = result.items
+        duration = payload.get("duration")
+        if duration:
+            items = [item for item in items if float(item["t"]) <= float(duration) + 1]
+        payload["chat"] = items
+        payload["superchat_checked"] = True
+        source_status = payload.get("source_status") or {}
+        source_status["chat"] = result.as_status()
+        payload["source_status"] = source_status
+        storage.save_analysis(payload)
+        count = sum(1 for item in items if item.get("kind") == "superchat")
+        return {"ok": True, "count": count, "detail": f"スーパーチャット {count} 件"}
+
+    @app.post("/api/analyses/{video_id}/comments/refresh")
+    def refresh_comments(video_id: str):
+        payload = storage.get_analysis(video_id)
+        if not payload:
+            raise HTTPException(status_code=404, detail="解析結果がありません")
+        result = fetch_comments(video_id, work_dir() / video_id / "comments", payload.get("duration"))
+        if result.status != "ok":
+            raise HTTPException(status_code=502, detail=result.detail or "コメントを取得できませんでした")
+        records = result.items
+        mentions = mentions_from_records(records)
+        payload["comment_texts"] = records
+        payload["comments"] = mentions
+        source_status = payload.get("source_status") or {}
+        source_status["comments"] = result.as_status()
+        payload["source_status"] = source_status
+        storage.save_analysis(payload)
+        return {"ok": True, "count": len(records), "detail": result.detail}
+
+    @app.post("/api/analyze")
+    async def analyze(
+        url: str = Form(...),
+        model: str = Form("large-v3-turbo"),
+        audio: UploadFile | None = File(None),
+        chat: UploadFile | None = File(None),
+        comments: UploadFile | None = File(None),
+    ):
+        try:
+            video_id = extract_video_id(url)
+            model_name = normalize_model_name(model)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        active = get_active_job()
+        if active:
+            return {
+                "job_id": active["job_id"],
+                "video_id": active.get("video_id") or video_id,
+                "already_running": True,
+                "message": active.get("message") or "解析中です",
+            }
+        upload_dir = work_dir() / f"upload-{video_id}"
+        if upload_dir.exists():
+            shutil.rmtree(upload_dir, ignore_errors=True)
+        upload_dir.mkdir(parents=True, exist_ok=True)
+        uploads: dict[str, Path] = {}
+        for key, uploaded in {"audio": audio, "chat": chat, "comments": comments}.items():
+            if uploaded is None or not uploaded.filename:
+                continue
+            dest = upload_dir / uploaded.filename
+            dest.write_bytes(await uploaded.read())
+            uploads[key] = dest
+        job_id, already_running = start_analysis_job(
+            url, storage, work_dir(), uploads or None, model_name
+        )
+        return {"job_id": job_id, "video_id": video_id, "already_running": already_running}
+
+    @app.get("/api/jobs/active")
+    def active_job():
+        job = get_active_job()
+        if not job:
+            return {"job_id": None}
+        job.pop("result", None)
+        return job
+
+    @app.get("/api/jobs/{job_id}")
+    def job_status(job_id: str):
+        job = get_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="ジョブがありません")
+        job.pop("result", None)
+        return job
+
+    @app.post("/api/jobs/{job_id}/cancel")
+    def cancel_analysis(job_id: str):
+        job = cancel_job(job_id)
+        if not job:
+            raise HTTPException(status_code=404, detail="ジョブがありません")
+        job.pop("result", None)
+        return job
+
+    return app
+
+
+app = create_app()
+
+
+def main() -> None:
+    import uvicorn
+
+    data_dir()
+    uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)
+
+
+if __name__ == "__main__":
+    main()

@@ -1,0 +1,124 @@
+﻿<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1" />
+  <title>見どころチェッカー</title>
+  <link rel="stylesheet" href="/static/style.css" />
+</head>
+<body>
+  <header class="topbar">
+    <div class="brand">
+      <span class="logo" aria-hidden="true">▶</span>
+      <h1>見どころチェッカー</h1>
+    </div>
+    <dl id="system-status" class="sys">
+      <div><dt>GPU</dt><dd id="gpu-label">確認中</dd></div>
+      <div><dt>言語</dt><dd>日本語</dd></div>
+    </dl>
+  </header>
+
+  <div class="layout">
+    <aside class="side">
+      <section class="panel">
+        <h2>新しく解析</h2>
+        <form id="analyze-form">
+          <label>
+            <span>アーカイブURL</span>
+            <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required />
+          </label>
+          <label>
+            <span>Whisperのモデル</span>
+            <select id="model" name="model"></select>
+          </label>
+          <p class="eta"><span>予測時間</span><strong id="eta-label">URLを入れると表示します</strong></p>
+          <details>
+            <summary>手元のファイルを使う</summary>
+            <label><span>音声ファイル</span><input id="audio" name="audio" type="file" accept="audio/*,video/*" /></label>
+            <label><span>チャットJSON</span><input id="chat" name="chat" type="file" accept=".json,.jsonl" /></label>
+            <label><span>コメントJSON</span><input id="comments" name="comments" type="file" accept=".json" /></label>
+          </details>
+          <div class="row analyze-actions">
+            <button type="submit" id="analyze-btn" class="primary">解析する</button>
+            <button type="button" id="cancel-btn" class="ghost" hidden>中断</button>
+          </div>
+        </form>
+        <p id="progress" class="progress" hidden></p>
+      </section>
+
+      <section class="panel">
+        <h2>履歴</h2>
+        <div id="history" class="history"></div>
+      </section>
+    </aside>
+
+    <main class="content">
+      <section id="result-panel" class="result" hidden>
+        <div class="result-head">
+          <div>
+            <h2 id="result-title">結果</h2>
+            <p id="result-meta" class="meta"></p>
+          </div>
+          <a id="open-video" class="button ghost" href="#" target="_blank" rel="noreferrer">YouTubeで開く</a>
+        </div>
+        <div id="source-status" class="badges"></div>
+
+        <div class="tabs-head">
+          <h3>チャットの流れ</h3>
+          <div class="legend">
+            <span class="legend-count">チャット数</span>
+            <span class="legend-react">反応（草・wなど）</span>
+            <span class="legend-mark">見どころ候補</span>
+            <span class="legend-super">スーパーチャット</span>
+          </div>
+        </div>
+        <div id="chat-chart" class="chart"></div>
+
+        <div class="tabs-head">
+          <h3>スーパーチャット</h3>
+          <span id="superchat-count" class="meta"></span>
+        </div>
+        <div id="superchats" class="super-list"></div>
+
+        <div class="tabs-head">
+          <h3>見どころ候補</h3>
+        </div>
+        <div id="highlights" class="list"></div>
+
+        <div class="tabs-head">
+          <h3>検索</h3>
+        </div>
+        <form id="search-form" class="search">
+          <input id="query" type="text" placeholder="キーワード（カンマ区切りで複数）" />
+          <select id="search-scope">
+            <option value="all">すべて</option>
+            <option value="transcript">文字起こし</option>
+            <option value="comments">コメント欄</option>
+            <option value="chat">チャット</option>
+          </select>
+          <button type="submit" class="primary">検索</button>
+        </form>
+        <p id="comment-search-note" class="hint" hidden></p>
+        <div id="search-hits" class="list"></div>
+      </section>
+
+      <section class="empty">
+        <p class="empty-title">まだ何も開いていません</p>
+        <p class="hint">左でURLを解析するか、履歴から開いてください。</p>
+      </section>
+    </main>
+  </div>
+
+  <div id="cancel-dialog" class="dialog" hidden>
+    <div class="dialog-card" role="dialog" aria-modal="true" aria-labelledby="cancel-dialog-title">
+      <h3 id="cancel-dialog-title">解析を中断しますか？</h3>
+      <p>途中までの結果は保存されません。</p>
+      <div class="row">
+        <button type="button" id="cancel-no" class="ghost">続ける</button>
+        <button type="button" id="cancel-yes" class="danger">中断する</button>
+      </div>
+    </div>
+  </div>
+  <script src="/static/app.js"></script>
+</body>
+</html>
