@@ -471,7 +471,9 @@ function cardHtml(videoId, item, ranked) {
   const url = watchUrl(videoId, start);
   const reasons = (item.reasons || []).map((reason) => `<span>${escapeHtml(reason)}</span>`).join("");
   const transcript = (item.transcript || []).map((seg) => `<div><span class="ts">${escapeHtml(seg.label || "")}</span>${escapeHtml(seg.text)}</div>`).join("");
-  const text = item.text ? `<div>${escapeHtml(item.text)}</div>` : transcript;
+  const isComment = item.source === "comments";
+  const body = isComment ? linkTimestamps(videoId, item.text) : escapeHtml(item.text);
+  const text = item.text ? `<div>${body}</div>` : transcript;
   return `
     <article class="hit">
       <div class="hit-time">
@@ -481,11 +483,31 @@ function cardHtml(videoId, item, ranked) {
       </div>
       <div class="hit-body">
         ${reasons ? `<div class="reasons">${reasons}</div>` : ""}
-        ${text ? `<div class="quote">${text}</div>` : ""}
+        ${text ? `<div class="quote${isComment ? " comment" : ""}">${text}</div>` : ""}
         <div class="hit-actions"><a class="button small" href="${url}" target="_blank" rel="noreferrer">YouTubeで確認</a></div>
       </div>
     </article>
   `;
+}
+
+const TIMESTAMP_RE = /(?<!\d)(?:(\d{1,2}):([0-5]\d):([0-5]\d)|(\d{1,3}):([0-5]\d))(?!\d)/g;
+
+function linkTimestamps(videoId, value) {
+  const text = String(value ?? "");
+  const duration = Number((currentAnalysis || {}).duration) || Infinity;
+  let html = "";
+  let last = 0;
+  for (const match of text.matchAll(TIMESTAMP_RE)) {
+    const [stamp, h, m, s, mm, ss] = match;
+    const seconds = h !== undefined
+      ? Number(h) * 3600 + Number(m) * 60 + Number(s)
+      : Number(mm) * 60 + Number(ss);
+    if (seconds > duration + 1) continue;
+    html += escapeHtml(text.slice(last, match.index));
+    html += `<a class="stamp" href="${watchUrl(videoId, seconds)}" target="_blank" rel="noreferrer">${stamp}</a>`;
+    last = match.index + stamp.length;
+  }
+  return html + escapeHtml(text.slice(last));
 }
 
 function sourceLabel(source) {

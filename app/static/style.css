@@ -348,6 +348,9 @@ button[hidden], .button[hidden] { display: none; }
   color: var(--sub);
   font-size: 13px;
 }
+.quote.comment { max-height: 280px; white-space: pre-wrap; overflow-wrap: anywhere; }
+.quote .stamp { color: #1a5fb4; font-weight: 600; text-decoration: none; }
+.quote .stamp:hover { text-decoration: underline; }
 .quote div + div { margin-top: 2px; }
 .quote .ts { font-family: var(--mono); font-size: 11px; color: var(--muted); margin-right: 6px; }
 .hit-actions { display: flex; justify-content: flex-end; }
