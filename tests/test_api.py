@@ -207,6 +207,17 @@ def test_index_has_cancel_controls(tmp_data):
     assert "cancel-dialog" in html
 
 
+def test_index_has_closed_transcript_panel_with_controls(tmp_data):
+    client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
+    html = client.get("/").text
+    assert 'id="transcript-toggle"' in html
+    assert 'id="transcript-close"' in html
+    assert '<aside id="transcript-panel" class="transcript" aria-label="文字起こし全文" hidden>' in html
+    assert 'data-transcript-mode="play"' in html
+    assert 'data-transcript-mode="copy"' in html
+    assert '<textarea id="transcript-text" readonly' in html
+
+
 def test_cancel_running_job(tmp_data, monkeypatch):
     reset_jobs()
     started = threading.Event()

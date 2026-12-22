@@ -114,6 +114,7 @@ function renderResult(data) {
   }).join("");
 
   currentAnalysis = data;
+  updateTranscriptPanel();
   renderChatChart(data);
   renderSuperchats(data);
   if (
@@ -129,6 +130,110 @@ function renderResult(data) {
     ? highlights.map((item) => cardHtml(data.video_id, item, true)).join("")
     : `<p class="hint">見どころ候補は見つかりませんでした。</p>`;
 }
+
+const TRANSCRIPT_OPEN_KEY = "transcriptOpen";
+const layoutEl = document.querySelector(".layout");
+const transcriptPanel = document.getElementById("transcript-panel");
+const transcriptToggle = document.getElementById("transcript-toggle");
+const transcriptList = document.getElementById("transcript-list");
+const TRANSCRIPT_MODE_KEY = "transcriptMode";
+const TRANSCRIPT_TIMES_KEY = "transcriptTimes";
+const transcriptCopy = document.getElementById("transcript-copy");
+const transcriptText = document.getElementById("transcript-text");
+const transcriptTimes = document.getElementById("transcript-times");
+const transcriptCopyAll = document.getElementById("transcript-copy-all");
+let transcriptOpen = localStorage.getItem(TRANSCRIPT_OPEN_KEY) === "1";
+let transcriptMode = localStorage.getItem(TRANSCRIPT_MODE_KEY) === "copy" ? "copy" : "play";
+let transcriptVideoId = null;
+let copyLabelTimer = null;
+transcriptTimes.checked = localStorage.getItem(TRANSCRIPT_TIMES_KEY) === "1";
+
+function updateTranscriptPanel() {
+  const visible = transcriptOpen && !resultPanel.hidden;
+  transcriptPanel.hidden = !visible;
+  layoutEl.classList.toggle("with-transcript", visible);
+  transcriptToggle.textContent = transcriptOpen ? "文字起こしを閉じる" : "文字起こしを開く";
+  transcriptToggle.setAttribute("aria-expanded", String(transcriptOpen));
+  if (visible) renderTranscript(currentAnalysis);
+}
+
+function renderTranscript(data) {
+  const segments = data.transcript || [];
+  const scrollTop = transcriptVideoId === data.video_id ? transcriptList.scrollTop : 0;
+  transcriptVideoId = data.video_id;
+  document.getElementById("transcript-count").textContent = segments.length ? `${segments.length} 区間` : "";
+  transcriptList.innerHTML = segments.length
+    ? segments.map((seg) => `
+      <a class="line" href="${watchUrl(data.video_id, seg.start)}" target="_blank" rel="noreferrer">
+        <span class="line-time">${formatClock(seg.start)}</span>
+        <span>${escapeHtml(seg.text)}</span>
+      </a>`).join("")
+    : `<p class="hint">文字起こしはありません。</p>`;
+  renderTranscriptText(data);
+  showTranscriptMode();
+  transcriptList.scrollTop = scrollTop;
+}
+
+function renderTranscriptText(data) {
+  const text = (data.transcript || []).map((seg) => {
+    const body = String(seg.text || "").trim();
+    return transcriptTimes.checked ? `${formatClock(seg.start)} ${body}` : body;
+  }).join("\n");
+  if (transcriptText.value !== text) transcriptText.value = text;
+  transcriptText.placeholder = "文字起こしはありません。";
+  transcriptCopyAll.disabled = !text;
+}
+
+function showTranscriptMode() {
+  transcriptList.hidden = transcriptMode !== "play";
+  transcriptCopy.hidden = transcriptMode !== "copy";
+  document.querySelectorAll("[data-transcript-mode]").forEach((button) => {
+    button.setAttribute("aria-pressed", String(button.dataset.transcriptMode === transcriptMode));
+  });
+}
+
+function flashCopyLabel(text) {
+  clearTimeout(copyLabelTimer);
+  transcriptCopyAll.textContent = text;
+  copyLabelTimer = setTimeout(() => { transcriptCopyAll.textContent = "全文をコピー"; }, 2000);
+}
+
+document.querySelectorAll("[data-transcript-mode]").forEach((button) => {
+  button.addEventListener("click", () => {
+    transcriptMode = button.dataset.transcriptMode;
+    localStorage.setItem(TRANSCRIPT_MODE_KEY, transcriptMode);
+    showTranscriptMode();
+  });
+});
+
+transcriptTimes.addEventListener("change", () => {
+  localStorage.setItem(TRANSCRIPT_TIMES_KEY, transcriptTimes.checked ? "1" : "0");
+  if (currentAnalysis) renderTranscriptText(currentAnalysis);
+});
+
+transcriptCopyAll.addEventListener("click", async () => {
+  try {
+    await navigator.clipboard.writeText(transcriptText.value);
+    flashCopyLabel("コピーしました");
+  } catch {
+    transcriptText.focus();
+    transcriptText.select();
+    flashCopyLabel("Ctrl+Cでコピー");
+  }
+});
+
+function setTranscriptOpen(open) {
+  transcriptOpen = open;
+  localStorage.setItem(TRANSCRIPT_OPEN_KEY, open ? "1" : "0");
+  updateTranscriptPanel();
+  if (currentAnalysis && !resultPanel.hidden) renderChatChart(currentAnalysis);
+}
+
+transcriptToggle.addEventListener("click", () => setTranscriptOpen(!transcriptOpen));
+document.getElementById("transcript-close").addEventListener("click", () => {
+  setTranscriptOpen(false);
+  transcriptToggle.focus({ preventScroll: true });
+});
 
 function renderSuperchats(data) {
   const list = document.getElementById("superchats");
@@ -152,9 +257,40 @@ function renderSuperchats(data) {
   list.innerHTML = items.map((item) => `
     <a class="super" href="${watchUrl(data.video_id, item.t - CHAT_LAG_SEC)}" target="_blank" rel="noreferrer">
       <span class="super-time">${formatClock(item.t)}</span>
-      <span class="super-amount">${escapeHtml(item.amount || "金額不明")}</span>
+      <span class="super-amount ${superchatTier(item.amount)}">${escapeHtml(item.amount || "金額不明")}</span>
       <span class="super-text">${escapeHtml(item.text)}</span>
     </a>`).join("");
+}
+
+const SUPERCHAT_TIERS_JPY = [
+  [10000, "sc-red"],
+  [5000, "sc-magenta"],
+  [2000, "sc-orange"],
+  [1000, "sc-yellow"],
+  [500, "sc-green"],
+  [200, "sc-lightblue"],
+  [0, "sc-blue"],
+];
+const SUPERCHAT_TIERS_USD = [
+  [100, "sc-red"],
+  [50, "sc-magenta"],
+  [20, "sc-orange"],
+  [10, "sc-yellow"],
+  [5, "sc-green"],
+  [2, "sc-lightblue"],
+  [0, "sc-blue"],
+];
+
+function superchatTier(amount) {
+  const text = String(amount || "").normalize("NFKC").replace(/,/g, "");
+  const match = text.match(/\d+(?:\.\d+)?/);
+  if (!match) return "sc-unknown";
+  const value = Number(match[0]);
+  let tiers = null;
+  if (/[¥￥円]|JPY/i.test(text)) tiers = SUPERCHAT_TIERS_JPY;
+  else if (/\$|US/.test(text)) tiers = SUPERCHAT_TIERS_USD;
+  if (!tiers) return "sc-unknown";
+  return tiers.find(([min]) => value >= min)[1];
 }
 
 const superchatAttempted = new Set();
@@ -258,7 +394,7 @@ function renderChatChart(data) {
     return `
       <g class="super-marker" data-t="${item.t}">
         <title>${formatClock(item.t)} ${escapeHtml(item.amount || "")} ${escapeHtml(item.text)}</title>
-        <path d="M${cx},${base - 9} L${cx + 5},${base - 4} L${cx},${base + 1} L${cx - 5},${base - 4} Z" />
+        <path class="${superchatTier(item.amount)}" d="M${cx},${base - 9} L${cx + 5},${base - 4} L${cx},${base + 1} L${cx - 5},${base - 4} Z" />
       </g>`;
   }).join("");
 
@@ -454,7 +590,10 @@ historyEl.addEventListener("click", async (event) => {
   }
   if (deleteId) {
     await fetch(`/api/analyses/${deleteId}`, { method: "DELETE" });
-    if (currentVideoId === deleteId) resultPanel.hidden = true;
+    if (currentVideoId === deleteId) {
+      resultPanel.hidden = true;
+      updateTranscriptPanel();
+    }
     await loadHistory();
   }
 });

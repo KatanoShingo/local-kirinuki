@@ -59,7 +59,10 @@
             <h2 id="result-title">結果</h2>
             <p id="result-meta" class="meta"></p>
           </div>
-          <a id="open-video" class="button ghost" href="#" target="_blank" rel="noreferrer">YouTubeで開く</a>
+          <div class="row result-actions">
+            <button type="button" id="transcript-toggle" aria-expanded="false" aria-controls="transcript-panel">文字起こしを開く</button>
+            <a id="open-video" class="button ghost" href="#" target="_blank" rel="noreferrer">YouTubeで開く</a>
+          </div>
         </div>
         <div id="source-status" class="badges"></div>
 
@@ -107,6 +110,26 @@
         <p class="hint">左でURLを解析するか、履歴から開いてください。</p>
       </section>
     </main>
+
+    <aside id="transcript-panel" class="transcript" aria-label="文字起こし全文" hidden>
+      <div class="transcript-head">
+        <h2>文字起こし全文</h2>
+        <span id="transcript-count" class="meta"></span>
+        <button type="button" id="transcript-close" class="small">閉じる</button>
+      </div>
+      <div class="modes" role="group" aria-label="文字起こしの使い方">
+        <button type="button" data-transcript-mode="play" aria-pressed="true">再生</button>
+        <button type="button" data-transcript-mode="copy" aria-pressed="false">コピー</button>
+      </div>
+      <div id="transcript-list" class="transcript-list"></div>
+      <div id="transcript-copy" class="transcript-copy" hidden>
+        <div class="copy-bar">
+          <label class="check"><input id="transcript-times" type="checkbox" />時刻を付ける</label>
+          <button type="button" id="transcript-copy-all" class="small primary">全文をコピー</button>
+        </div>
+        <textarea id="transcript-text" readonly spellcheck="false" aria-label="コピー用の文字起こし"></textarea>
+      </div>
+    </aside>
   </div>
 
   <div id="cancel-dialog" class="dialog" hidden>
