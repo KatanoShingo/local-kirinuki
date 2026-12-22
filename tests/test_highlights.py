@@ -123,6 +123,16 @@ def test_chat_timeline_counts_messages_per_bin():
     assert timeline["bins"][1] == {"t": 15.0, "count": 1, "reactions": 1}
 
 
+def test_chat_timeline_counts_warota_as_reaction():
+    chat = [
+        {"t": 1.0, "text": "わろた"},
+        {"t": 2.0, "text": "ワロタ"},
+        {"t": 3.0, "text": "こんばんは"},
+    ]
+    timeline = chat_timeline(chat, 60.0)
+    assert timeline["bins"][0] == {"t": 0.0, "count": 3, "reactions": 2}
+
+
 def test_chat_timeline_uses_wider_bins_for_long_streams():
     timeline = chat_timeline([{"t": 10.0, "text": "a"}], 6 * 3600.0)
     assert timeline["bin_sec"] == 120
