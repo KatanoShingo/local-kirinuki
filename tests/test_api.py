@@ -207,6 +207,45 @@ def test_index_has_cancel_controls(tmp_data):
     assert "cancel-dialog" in html
 
 
+def test_analysis_interval_updates_chart_and_highlights_without_saving(tmp_data):
+    store = Storage(tmp_data / "kirinuki.db")
+    chat = [{"t": float(t), "text": f"雑談{t}"} for t in range(0, 1800, 10)]
+    chat += [{"t": 905 + i * 0.1, "text": f"盛り上がり{i}"} for i in range(40)]
+    saved = {"rank": 1, "peak": 50.0, "start": 35.0, "end": 70.0, "label": "0:50", "reasons": ["保存済み"]}
+    store.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "保存済み",
+            "duration": 1800.0,
+            "status": "done",
+            "source_status": {},
+            "model_info": "",
+            "highlights": [saved],
+            "transcript": [],
+            "chat": chat,
+            "comments": [],
+        }
+    )
+    client = TestClient(create_app(store))
+    url = "/api/analyses/dQw4w9wgGcQ"
+    changed = client.get(url, params={"bin_sec": 180}).json()
+    assert changed["chat_timeline"]["bin_sec"] == 180
+    assert len(changed["highlights"]) == 1
+    assert 890 <= changed["highlights"][0]["peak"] <= 910
+    auto = client.get(url).json()
+    assert auto["highlights"][0]["reasons"] == ["保存済み"]
+    assert client.get(url, params={"bin_sec": 0}).status_code == 422
+    assert client.get(url, params={"bin_sec": 3601}).status_code == 422
+
+
+def test_index_has_chart_interval_controls(tmp_data):
+    client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
+    html = client.get("/").text
+    assert 'id="interval-minutes"' in html
+    assert 'id="interval-auto"' in html
+
+
 def test_index_has_closed_transcript_panel_with_controls(tmp_data):
     client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
     html = client.get("/").text

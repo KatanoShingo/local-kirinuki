@@ -3,14 +3,22 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
 from app.config import HOST, PORT, data_dir, db_path, work_dir
 from app.estimate import estimate_analysis_seconds, format_eta
 from app.hardware import detect_runtime
-from app.highlights import align_highlight_starts, chat_timeline, search_chat, search_comments, search_transcript, split_queries
+from app.highlights import (
+    align_highlight_starts,
+    chat_timeline,
+    find_highlights,
+    search_chat,
+    search_comments,
+    search_transcript,
+    split_queries,
+)
 from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job
 from app.sources import (
     describe_fetch_error,
@@ -82,16 +90,21 @@ def create_app(store: Storage | None = None) -> FastAPI:
         return storage.list_analyses()
 
     @app.get("/api/analyses/{video_id}")
-    def get_analysis(video_id: str):
+    def get_analysis(video_id: str, bin_sec: int | None = Query(None, ge=10, le=3600)):
         payload = storage.get_analysis(video_id)
         if not payload:
             raise HTTPException(status_code=404, detail="解析結果がありません")
         payload["watch_url"] = youtube_watch_url(video_id)
-        payload["highlights"] = align_highlight_starts(
-            payload.get("highlights") or [],
-            payload.get("transcript") or [],
-        )
-        payload["chat_timeline"] = chat_timeline(payload.get("chat") or [], payload.get("duration"))
+        chat = payload.get("chat") or []
+        transcript = payload.get("transcript") or []
+        duration = payload.get("duration")
+        if bin_sec and chat:
+            payload["highlights"] = find_highlights(
+                chat, payload.get("comments") or [], transcript, duration, bin_sec
+            )
+        else:
+            payload["highlights"] = align_highlight_starts(payload.get("highlights") or [], transcript)
+        payload["chat_timeline"] = chat_timeline(chat, duration, bin_sec)
         payload["superchats"] = [
             {"t": item["t"], "text": item["text"], "amount": item.get("amount") or ""}
             for item in payload.get("chat") or []

@@ -125,7 +125,16 @@ function renderResult(data) {
     refreshSuperchats(data.video_id);
   }
 
+  renderHighlights(data);
+}
+
+function renderHighlights(data) {
   const highlights = data.highlights || [];
+  const hasChat = ((data.chat_timeline || {}).bins || []).length > 0;
+  document.getElementById("highlight-basis").textContent = [
+    `${highlights.length}件`,
+    hasChat && chartInterval ? `${formatInterval(chartInterval)}間隔で計算` : "",
+  ].filter(Boolean).join(" / ");
   document.getElementById("highlights").innerHTML = highlights.length
     ? highlights.map((item) => cardHtml(data.video_id, item, true)).join("")
     : `<p class="hint">見どころ候補は見つかりませんでした。</p>`;
@@ -319,7 +328,7 @@ async function refreshSuperchats(videoId) {
     return;
   }
   if (currentVideoId !== videoId) return;
-  const data = await fetch(`/api/analyses/${videoId}`).then((res) => res.json());
+  const data = await fetchAnalysis(videoId);
   if (currentVideoId !== videoId) return;
   renderResult(data);
 }
@@ -328,6 +337,78 @@ const CHART_HEIGHT = 190;
 const CHAT_LAG_SEC = 10;
 const CHART_LABELED_RANKS = 5;
 let currentAnalysis = null;
+
+const CHART_INTERVAL_KEY = "chartInterval";
+const INTERVAL_MIN_SEC = 30;
+const INTERVAL_MAX_SEC = 3600;
+const intervalEl = document.getElementById("interval");
+const intervalInput = document.getElementById("interval-minutes");
+const intervalStatus = document.getElementById("interval-status");
+let chartInterval = validInterval(Number(localStorage.getItem(CHART_INTERVAL_KEY)));
+let intervalRequest = 0;
+
+function validInterval(seconds) {
+  return seconds >= INTERVAL_MIN_SEC && seconds <= INTERVAL_MAX_SEC ? Math.round(seconds) : 0;
+}
+
+function formatInterval(seconds) {
+  const minutes = Math.floor(seconds / 60);
+  const rest = seconds % 60;
+  return `${minutes ? `${minutes}分` : ""}${rest ? `${rest}秒` : ""}`;
+}
+
+async function fetchAnalysis(videoId) {
+  const query = chartInterval ? `?bin_sec=${chartInterval}` : "";
+  const response = await fetch(`/api/analyses/${videoId}${query}`);
+  if (!response.ok) throw new Error("解析結果を読み込めませんでした");
+  return response.json();
+}
+
+function updateIntervalControls() {
+  let preset = false;
+  intervalEl.querySelectorAll("[data-interval]").forEach((button) => {
+    const active = Number(button.dataset.interval) === chartInterval;
+    button.setAttribute("aria-pressed", String(active));
+    preset = preset || active;
+  });
+  intervalInput.value = preset ? "" : String(Number((chartInterval / 60).toFixed(2)));
+}
+
+async function setChartInterval(seconds) {
+  chartInterval = seconds;
+  localStorage.setItem(CHART_INTERVAL_KEY, String(seconds));
+  updateIntervalControls();
+  const videoId = currentVideoId;
+  if (!videoId) return;
+  const request = ++intervalRequest;
+  intervalStatus.textContent = "計算しています…";
+  try {
+    const data = await fetchAnalysis(videoId);
+    if (request !== intervalRequest || currentVideoId !== videoId) return;
+    currentAnalysis.chat_timeline = data.chat_timeline;
+    currentAnalysis.highlights = data.highlights;
+    renderChatChart(currentAnalysis);
+    renderHighlights(currentAnalysis);
+    intervalStatus.textContent = "";
+  } catch (error) {
+    if (request === intervalRequest) intervalStatus.textContent = "更新できませんでした。サーバーが動いているか確認してください。";
+  }
+}
+
+intervalEl.addEventListener("click", (event) => {
+  const button = event.target.closest("[data-interval]");
+  if (button) setChartInterval(Number(button.dataset.interval));
+});
+intervalInput.addEventListener("change", () => {
+  if (!intervalInput.value) {
+    updateIntervalControls();
+    return;
+  }
+  const seconds = validInterval(Number(intervalInput.value) * 60);
+  if (seconds) setChartInterval(seconds);
+  else intervalStatus.textContent = "0.5〜60分で入力してください";
+});
+updateIntervalControls();
 
 function formatClock(seconds) {
   const total = Math.max(0, Math.floor(seconds));
@@ -350,6 +431,7 @@ function renderChatChart(data) {
   const timeline = data.chat_timeline || {};
   const bins = timeline.bins || [];
   const binSec = timeline.bin_sec || 0;
+  intervalEl.hidden = !bins.length;
   if (!bins.length || !binSec) {
     el.innerHTML = `<p class="hint">チャットが取得できていないため、グラフはありません。</p>`;
     return;
@@ -357,15 +439,18 @@ function renderChatChart(data) {
 
   const width = Math.max(320, el.clientWidth);
   const pad = { l: 40, r: 10, t: 20, b: 24 };
-  const span = bins.length * binSec;
+  const span = Math.max(bins[bins.length - 1].t + 1, Math.min(bins.length * binSec, Number(data.duration) || Infinity));
+  const binEnd = (bin) => Math.min(bin.t + binSec, span);
   const yMax = niceMax(Math.max(...bins.map((b) => b.count)));
   const x = (t) => pad.l + (t / span) * (width - pad.l - pad.r);
   const y = (v) => pad.t + (1 - v / yMax) * (CHART_HEIGHT - pad.t - pad.b);
   const base = y(0);
 
   const areaPath = (key) => {
-    const points = bins.map((b) => `${x(b.t + binSec / 2).toFixed(1)},${y(b[key]).toFixed(1)}`);
-    return `M${x(binSec / 2).toFixed(1)},${base} L${points.join(" L")} L${x(span - binSec / 2).toFixed(1)},${base} Z`;
+    const points = bins.map((b) => `${x((b.t + binEnd(b)) / 2).toFixed(1)},${y(b[key]).toFixed(1)}`);
+    points.unshift(`${x(0)},${y(bins[0][key]).toFixed(1)}`);
+    points.push(`${x(span)},${y(bins[bins.length - 1][key]).toFixed(1)}`);
+    return `M${x(0)},${base} L${points.join(" L")} L${x(span)},${base} Z`;
   };
 
   const yTicks = [0, yMax / 2, yMax].map((v) => `
@@ -409,7 +494,7 @@ function renderChatChart(data) {
       <line class="cursor" y1="${pad.t}" y2="${base}" hidden />
     </svg>
     <div class="chart-tip" hidden></div>
-    <p class="chart-note">${binSec}秒ごとの件数です。グラフをクリックすると、その少し前からYouTubeで再生します。</p>
+    <p class="chart-note">${formatInterval(binSec)}ごとの件数です。グラフをクリックすると、その少し前からYouTubeで再生します。</p>
   `;
 
   const svg = el.querySelector("svg");
@@ -429,12 +514,12 @@ function renderChatChart(data) {
       tip.hidden = true;
       return;
     }
-    const cx = x(bin.t + binSec / 2);
+    const cx = x((bin.t + binEnd(bin)) / 2);
     cursor.removeAttribute("hidden");
     cursor.setAttribute("x1", cx);
     cursor.setAttribute("x2", cx);
     tip.hidden = false;
-    tip.innerHTML = `<strong>${formatClock(bin.t)}</strong> チャット ${bin.count} 件 / 反応 ${bin.reactions} 件`;
+    tip.innerHTML = `<strong>${formatClock(bin.t)}〜${formatClock(binEnd(bin))}</strong> チャット ${bin.count} 件 / 反応 ${bin.reactions} 件`;
     const tipWidth = tip.offsetWidth;
     tip.style.left = `${Math.min(Math.max(cx - tipWidth / 2, 0), width - tipWidth)}px`;
   });
@@ -529,7 +614,7 @@ async function pollJob(jobId) {
   if (job.status === "done") {
     clearInterval(pollTimer);
     setBusy(false);
-    const data = await fetch(`/api/analyses/${job.video_id}`).then((res) => res.json());
+    const data = await fetchAnalysis(job.video_id);
     renderResult(data);
     await loadHistory();
     return;
@@ -607,7 +692,7 @@ historyEl.addEventListener("click", async (event) => {
   const openId = event.target.dataset.open;
   const deleteId = event.target.dataset.delete;
   if (openId) {
-    const data = await fetch(`/api/analyses/${openId}`).then((res) => res.json());
+    const data = await fetchAnalysis(openId);
     renderResult(data);
   }
   if (deleteId) {

@@ -139,5 +139,38 @@ def test_chat_timeline_uses_wider_bins_for_long_streams():
     assert len(timeline["bins"]) == 180
 
 
+def test_chat_timeline_uses_requested_interval():
+    timeline = chat_timeline([{"t": 10.0, "text": "a"}, {"t": 310.0, "text": "草"}], 900.0, 300)
+    assert timeline["bin_sec"] == 300
+    assert [item["count"] for item in timeline["bins"]] == [1, 1, 0]
+
+
+def _steady_chat_with_burst(burst_at, count):
+    chat = []
+    for t in range(0, 3600, 10):
+        chat.extend(_chat_burst(t, 2, f"雑談{t}"))
+    chat.extend({"t": burst_at + i * 0.1, "text": f"盛り上がり{i}"} for i in range(count))
+    return sorted(chat, key=lambda item: item["t"])
+
+
+def test_interval_highlights_find_busy_interval_and_its_busiest_moment():
+    chat = _steady_chat_with_burst(1510, 60)
+    highlights = find_highlights(chat, [], [], 3600, bin_sec=300)
+    assert len(highlights) == 1
+    assert abs(highlights[0]["peak"] - (1510 - CHAT_DELAY_SEC)) < 12
+    assert "120件" in highlights[0]["reasons"][0]
+
+
+def test_interval_highlights_change_with_interval():
+    chat = _steady_chat_with_burst(1510, 14)
+    assert len(find_highlights(chat, [], [], 3600, bin_sec=30)) == 1
+    assert find_highlights(chat, [], [], 3600, bin_sec=600) == []
+
+
+def test_interval_longer_than_stream_does_not_fail():
+    chat = _chat_burst(5, 10, "草")
+    assert len(find_highlights(chat, [], [], 60, bin_sec=3600)) == 1
+
+
 def test_chat_timeline_is_empty_without_chat():
     assert chat_timeline([], 3600.0) == {"bin_sec": 0, "bins": []}

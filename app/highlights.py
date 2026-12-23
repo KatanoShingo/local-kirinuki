@@ -12,6 +12,8 @@ from app.timeutil import format_timestamp
 WINDOW_SEC = 10.0
 LOOKBACK_WINDOWS = 18
 MERGE_GAP_SEC = 40.0
+INTERVAL_NEIGHBORS = 6
+INTERVAL_MIN_RATIO = 1.3
 REACTION_RE = re.compile(
     r"(草|ｗｗｗ+|www+|ワロタ|わろた|笑|888+|きた+|キタ+|うお+|すご|ナイス|ええ+|えー+|おお+|神|やば|ヤバ)",
     re.IGNORECASE,
@@ -81,11 +83,19 @@ TIMELINE_BIN_CHOICES = (10, 15, 30, 60, 120, 180, 300, 600)
 TIMELINE_MAX_BINS = 240
 
 
-def chat_timeline(chat: list[dict[str, Any]], duration: float | None) -> dict[str, Any]:
+def _chat_span(chat: list[dict[str, Any]], duration: float | None) -> float:
+    return max(float(duration or 0.0), max(float(item["t"]) for item in chat), 1.0)
+
+
+def chat_timeline(
+    chat: list[dict[str, Any]],
+    duration: float | None,
+    bin_sec: int | None = None,
+) -> dict[str, Any]:
     if not chat:
         return {"bin_sec": 0, "bins": []}
-    span = max(float(duration or 0.0), max(float(item["t"]) for item in chat), 1.0)
-    bin_sec = next(
+    span = _chat_span(chat, duration)
+    bin_sec = bin_sec or next(
         (size for size in TIMELINE_BIN_CHOICES if math.ceil(span / size) <= TIMELINE_MAX_BINS),
         TIMELINE_BIN_CHOICES[-1],
     )
@@ -163,19 +173,8 @@ def _transcript_around(transcript: list[dict[str, Any]], start: float, end: floa
     return snippets
 
 
-def find_highlights(
-    chat: list[dict[str, Any]],
-    comments: list[dict[str, Any]],
-    transcript: list[dict[str, Any]],
-    duration: float | None,
-) -> list[dict[str, Any]]:
-    duration = float(duration or 0)
-    if duration <= 0:
-        times = [float(item["t"]) for item in chat] + [float(item["t"]) for item in comments]
-        times += [float(item["end"]) for item in transcript]
-        duration = max(times) if times else 0.0
-    filtered_chat = _dedupe_spam(chat)
-    windows = _chat_windows(filtered_chat, duration)
+def _spike_candidates(chat: list[dict[str, Any]], duration: float) -> list[dict[str, Any]]:
+    windows = _chat_windows(chat, duration)
     counts = [windows[index]["count"] for index in sorted(windows)]
     candidates: list[dict[str, Any]] = []
 
@@ -203,6 +202,72 @@ def find_highlights(
                 "chat_samples": bucket["samples"],
             }
         )
+    return candidates
+
+
+def _interval_candidates(chat: list[dict[str, Any]], duration: float, bin_sec: int) -> list[dict[str, Any]]:
+    """グラフと同じ区切りで、前後の区間より盛り上がった区間を探す。"""
+    if not chat:
+        return []
+    groups: list[list[dict[str, Any]]] = [[] for _ in range(math.ceil(_chat_span(chat, duration) / bin_sec))]
+    for message in chat:
+        groups[min(len(groups) - 1, max(0, int(float(message["t"]) // bin_sec)))].append(message)
+    counts = [len(group) for group in groups]
+    reaction_counts = [sum(is_reaction(str(m.get("text") or "")) for m in group) for group in groups]
+
+    def compare(values: list[int], index: int) -> tuple[float, float, bool]:
+        around = values[max(0, index - INTERVAL_NEIGHBORS) : index]
+        around += values[index + 1 : index + 1 + INTERVAL_NEIGHBORS]
+        baseline = _median(around)
+        excess = values[index] - baseline
+        busy = values[index] >= baseline * INTERVAL_MIN_RATIO and excess >= max(4.0, 2 * math.sqrt(baseline))
+        return baseline, max(0.0, excess) / math.sqrt(max(baseline, 1.0)), busy
+
+    candidates: list[dict[str, Any]] = []
+    for index, group in enumerate(groups):
+        count, reactions = counts[index], reaction_counts[index]
+        baseline, chat_score, busy = compare(counts, index)
+        reaction_baseline, reaction_score, reaction_busy = compare(reaction_counts, index)
+        busy = busy and count >= 6
+        if not busy and not reaction_busy:
+            continue
+        moments: dict[int, list[str]] = defaultdict(list)
+        for message in group:
+            moments[_window_index(float(message["t"]))].append(str(message.get("text") or ""))
+        busiest = max(moments, key=lambda key: len(moments[key]) + sum(map(is_reaction, moments[key])))
+        reasons = []
+        if busy:
+            reasons.append(f"チャットが前後の区間より多い（{count}件 / 前後 {baseline:.0f}件）")
+        if reaction_busy:
+            reasons.append(f"「草」「www」などの反応が多い（{reactions}件 / 前後 {reaction_baseline:.0f}件）")
+        candidates.append(
+            {
+                "peak": max(0.0, busiest * WINDOW_SEC + WINDOW_SEC / 2.0 - CHAT_DELAY_SEC),
+                "score": chat_score + reaction_score,
+                "reasons": reasons,
+                "chat_samples": moments[busiest][:8],
+            }
+        )
+    return candidates
+
+
+def find_highlights(
+    chat: list[dict[str, Any]],
+    comments: list[dict[str, Any]],
+    transcript: list[dict[str, Any]],
+    duration: float | None,
+    bin_sec: int | None = None,
+) -> list[dict[str, Any]]:
+    duration = float(duration or 0)
+    if duration <= 0:
+        times = [float(item["t"]) for item in chat] + [float(item["t"]) for item in comments]
+        times += [float(item["end"]) for item in transcript]
+        duration = max(times) if times else 0.0
+    filtered_chat = _dedupe_spam(chat)
+    if bin_sec:
+        candidates = _interval_candidates(filtered_chat, duration, bin_sec)
+    else:
+        candidates = _spike_candidates(filtered_chat, duration)
 
     for cluster in _comment_clusters(comments):
         peak = sum(cluster["times"]) / len(cluster["times"])

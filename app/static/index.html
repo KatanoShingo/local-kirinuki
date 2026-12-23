@@ -75,6 +75,18 @@
             <span class="legend-super">スーパーチャット</span>
           </div>
         </div>
+        <div id="interval" class="interval" role="group" aria-label="グラフの間隔">
+          <span>間隔</span>
+          <div class="modes">
+            <button type="button" id="interval-auto" data-interval="0">自動</button>
+            <button type="button" data-interval="60">1分</button>
+            <button type="button" data-interval="180">3分</button>
+            <button type="button" data-interval="300">5分</button>
+            <button type="button" data-interval="600">10分</button>
+          </div>
+          <label><input id="interval-minutes" type="number" min="0.5" max="60" step="0.5" placeholder="任意" aria-label="間隔（分）" />分</label>
+          <span id="interval-status" class="meta" role="status"></span>
+        </div>
         <div id="chat-chart" class="chart"></div>
 
         <div class="tabs-head">
@@ -85,6 +97,7 @@
 
         <div class="tabs-head">
           <h3>見どころ候補</h3>
+          <span id="highlight-basis" class="meta"></span>
         </div>
         <div id="highlights" class="list"></div>
 
