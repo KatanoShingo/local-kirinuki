@@ -52,6 +52,10 @@ def create_app(store: Storage | None = None) -> FastAPI:
     def index():
         return FileResponse(STATIC_DIR / "index.html")
 
+    @app.get("/favicon.ico", include_in_schema=False)
+    def favicon():
+        return FileResponse(STATIC_DIR / "favicon.ico")
+
     @app.get("/api/health")
     def health():
         return {"ok": True, "host": HOST, "port": PORT}

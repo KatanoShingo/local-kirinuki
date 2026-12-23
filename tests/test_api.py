@@ -15,6 +15,15 @@ def test_index_is_served(tmp_data):
     assert "見どころチェッカー" in response.text
     assert "抜きどころ" not in response.text
     assert "Whisper" in response.text
+    assert 'rel="icon" href="/favicon.ico"' in response.text
+
+
+def test_favicon_is_served(tmp_data):
+    client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
+    response = client.get("/favicon.ico")
+    assert response.status_code == 200
+    assert response.headers["content-type"].startswith("image/")
+    assert response.content[:4] == b"\x00\x00\x01\x00"
 
 
 def test_system_info_includes_gpu_and_japanese_lock(tmp_data, monkeypatch):
