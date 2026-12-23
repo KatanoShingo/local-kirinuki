@@ -133,6 +133,18 @@ def test_chat_timeline_counts_warota_as_reaction():
     assert timeline["bins"][0] == {"t": 0.0, "count": 3, "reactions": 2}
 
 
+def test_reactions_cover_kana_variants_and_short_laughs():
+    from app.highlights import is_reaction
+
+    reactions = [
+        "激アツ", "激あつ", "ないすー！", "ﾅｲｽ", "ナイス", "ウオオオ", "うおおお", "オオオオ",
+        "おおおおお", "草", "ワロタ", "www", "w", "ww", "ｗｗ", "タスキがww", "のにw", "すごいw!",
+    ]
+    not_reactions = ["view", "show", "こんばんは", "hello", "wow"]
+    assert [text for text in reactions if not is_reaction(text)] == []
+    assert [text for text in not_reactions if is_reaction(text)] == []
+
+
 def test_chat_timeline_uses_wider_bins_for_long_streams():
     timeline = chat_timeline([{"t": 10.0, "text": "a"}], 6 * 3600.0)
     assert timeline["bin_sec"] == 120

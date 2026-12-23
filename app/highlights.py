@@ -14,10 +14,12 @@ LOOKBACK_WINDOWS = 18
 MERGE_GAP_SEC = 40.0
 INTERVAL_NEIGHBORS = 6
 INTERVAL_MIN_RATIO = 1.3
+# ひらがなにそろえてから照合する。
 REACTION_RE = re.compile(
-    r"(草|ｗｗｗ+|www+|ワロタ|わろた|笑|888+|きた+|キタ+|うお+|すご|ナイス|ええ+|えー+|おお+|神|やば|ヤバ)",
-    re.IGNORECASE,
+    r"(草|www+|わろた|笑|888+|きた+|うお+|すご|ないす|激あつ|ええ+|えー+|おお+|神|やば)"
 )
+# 文末の「w」「ww」。英単語の末尾（view など）は数えない。
+TRAILING_LAUGH_RE = re.compile(r"(?<![a-z])w+[!！?？。、.…\s]*$")
 
 
 def normalize_search_text(text: str) -> str:
@@ -32,8 +34,17 @@ def normalize_search_text(text: str) -> str:
     return "".join(chars)
 
 
+def _reaction_text(text: str) -> str:
+    normalized = unicodedata.normalize("NFKC", text or "").lower()
+    return "".join(
+        chr(ord(char) - 0x60) if 0x30A1 <= ord(char) <= 0x30F6 else char
+        for char in normalized
+    )
+
+
 def is_reaction(text: str) -> bool:
-    return bool(REACTION_RE.search(text or ""))
+    folded = _reaction_text(text)
+    return bool(REACTION_RE.search(folded) or TRAILING_LAUGH_RE.search(folded))
 
 
 def _window_index(t: float) -> int:
