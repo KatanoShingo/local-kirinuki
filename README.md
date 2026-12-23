@@ -16,14 +16,14 @@
 ## 必要なもの
 
 - Windows
-- Python 3.11
-- FFmpeg（`ffmpeg` / `ffprobe` が PATH にあること）
+- Python 3.11（無いときは `setup.bat` が入れます）
+- FFmpeg（`ffmpeg` / `ffprobe`。無いときは `setup.bat` が入れます）
 - Node.js 22 以上（yt-dlp の YouTube 取得用）
 - できれば NVIDIA GPU。画面に検出したGPUを表示します。Whisperのレベルと、文字起こしに使う装置（GPU / CPU）は画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。CUDA が使えない場合は CPU を使います
 
 ## セットアップ
 
-1. `setup.bat` を実行する
+1. `setup.bat` を実行する。Python 3.11 と FFmpeg が無ければ、ここで入れます
 2. `start.bat` を実行する
 3. ブラウザでアーカイブ URL を貼って解析する
 

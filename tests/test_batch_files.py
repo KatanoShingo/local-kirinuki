@@ -22,9 +22,23 @@ def test_start_bat_is_shift_jis_and_waits_before_closing():
     assert "すでに起動しています。" in text
 
 
-def test_setup_bat_is_shift_jis_and_waits_before_closing():
+def test_setup_bat_is_shift_jis_and_installs_missing_tools():
     text = _read_bat("setup.bat")
     assert "chcp 932" in text
     assert text.rstrip().endswith("pause")
-    assert "Python 3.11 の py が見つかりません。" in text
+    assert "prepare-env.bat" in text
+    assert "Python.Python.3.11" in text
+    assert "Gyan.FFmpeg" in text
+    assert "Python 3.11 が見つからないので入れます。" in text
+    assert "FFmpeg が見つからないので入れます。" in text
     assert "セットアップが完了しました。" in text
+
+
+def test_prepare_env_adds_known_paths_and_finds_ffmpeg():
+    text = _read_bat("prepare-env.bat")
+    assert "Python311" in text
+    assert "Gyan.FFmpeg" in text
+    assert r"%SystemRoot%\System32\where.exe" in text
+    start = _read_bat("start.bat")
+    assert "prepare-env.bat" in start
+    assert "FFmpeg が見つかりません。" in start

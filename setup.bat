@@ -2,12 +2,63 @@
 setlocal
 chcp 932 >nul
 cd /d "%~dp0"
-where py >nul 2>nul
+call "%~dp0prepare-env.bat"
+
+py -3.11 -c "import sys" >nul 2>nul
 if errorlevel 1 (
-  echo Python 3.11 の py が見つかりません。Python 3.11 を入れてください。
+  echo Python 3.11 が見つからないので入れます。
+  where winget >nul 2>nul
+  if errorlevel 1 (
+    echo winget が見つかりません。Microsoft Store のアプリ インストーラーを入れてから、もう一度 setup.bat を実行してください。
+    pause
+    exit /b 1
+  )
+  winget install --id Python.Python.3.11 -e --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
+  if errorlevel 1 (
+    winget install --id Python.Python.3.11 -e --accept-package-agreements --accept-source-agreements --disable-interactivity
+  )
+  call "%~dp0prepare-env.bat"
+  py -3.11 -c "import sys" >nul 2>nul
+  if errorlevel 1 (
+    echo Python 3.11 を入れられませんでした。
+    pause
+    exit /b 1
+  )
+)
+
+where ffmpeg >nul 2>nul
+if errorlevel 1 goto install_ffmpeg
+where ffprobe >nul 2>nul
+if errorlevel 1 goto install_ffmpeg
+goto ffmpeg_ready
+
+:install_ffmpeg
+echo FFmpeg が見つからないので入れます。
+where winget >nul 2>nul
+if errorlevel 1 (
+  echo winget が見つかりません。Microsoft Store のアプリ インストーラーを入れてから、もう一度 setup.bat を実行してください。
   pause
   exit /b 1
 )
+winget install --id Gyan.FFmpeg -e --scope user --accept-package-agreements --accept-source-agreements --disable-interactivity
+if errorlevel 1 (
+  winget install --id Gyan.FFmpeg -e --accept-package-agreements --accept-source-agreements --disable-interactivity
+)
+call "%~dp0prepare-env.bat"
+where ffmpeg >nul 2>nul
+if errorlevel 1 (
+  echo FFmpeg を入れられませんでした。
+  pause
+  exit /b 1
+)
+where ffprobe >nul 2>nul
+if errorlevel 1 (
+  echo FFmpeg を入れられませんでした。
+  pause
+  exit /b 1
+)
+
+:ffmpeg_ready
 if not exist ".venv\Scripts\python.exe" (
   py -3.11 -m venv .venv
   if errorlevel 1 (
