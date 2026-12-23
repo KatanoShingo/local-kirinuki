@@ -48,7 +48,7 @@ def test_audio_only_enables_keyword_search(tmp_data, monkeypatch):
             "comments": SourceResult(status="ok", items=[]),
         }
 
-    def fake_transcribe(audio_path, duration, progress, model_info_out, model_name=None, should_cancel=None):
+    def fake_transcribe(audio_path, duration, progress, model_info_out, model_name=None, should_cancel=None, device=None):
         model_info_out["model"] = model_name or "fake"
         return [{"start": 5.0, "end": 8.0, "text": "今日のゲストは田中さんです"}]
 
@@ -84,7 +84,7 @@ def test_cancel_during_transcribe_does_not_save(tmp_data, monkeypatch):
             "comments": SourceResult(status="ok", items=[]),
         }
 
-    def fake_transcribe(audio_path, duration, progress, model_info_out, model_name=None, should_cancel=None):
+    def fake_transcribe(audio_path, duration, progress, model_info_out, model_name=None, should_cancel=None, device=None):
         started.set()
         while not (should_cancel and should_cancel()):
             time.sleep(0.05)

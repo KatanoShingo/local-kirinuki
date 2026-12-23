@@ -9,6 +9,9 @@ let pollTimer = null;
 let estimateTimer = null;
 const cancelBtn = document.getElementById("cancel-btn");
 const cancelDialog = document.getElementById("cancel-dialog");
+const DEVICE_KEY = "whisperDevice";
+const deviceSelect = document.getElementById("device");
+const deviceLabels = { cuda: "GPU", cpu: "CPU" };
 const modelLabels = {
   tiny: "tiny（速い・粗い）",
   base: "base",
@@ -637,6 +640,7 @@ form.addEventListener("submit", async (event) => {
   const body = new FormData();
   body.append("url", document.getElementById("url").value.trim());
   body.append("model", document.getElementById("model").value);
+  body.append("device", deviceSelect.value);
   for (const key of ["audio", "chat", "comments"]) {
     const file = document.getElementById(key).files[0];
     if (file) body.append(key, file);
@@ -713,6 +717,15 @@ async function loadSystemInfo() {
     const selected = name === info.default_model ? " selected" : "";
     return `<option value="${name}"${selected}>${modelLabels[name] || name}</option>`;
   }).join("");
+  setupDevices(info);
+}
+
+function setupDevices(info) {
+  const hasGpu = info.device === "cuda";
+  const gpuOption = deviceSelect.querySelector('option[value="cuda"]');
+  gpuOption.disabled = !hasGpu;
+  gpuOption.textContent = hasGpu ? `GPU（${info.gpu_name}）` : "GPU（使えません）";
+  deviceSelect.value = hasGpu && localStorage.getItem(DEVICE_KEY) !== "cpu" ? "cuda" : "cpu";
 }
 
 async function refreshEstimate() {
@@ -724,14 +737,14 @@ async function refreshEstimate() {
     return;
   }
   etaEl.textContent = "予測時間を計算しています";
-  const response = await fetch(`/api/estimate?url=${encodeURIComponent(url)}&model=${encodeURIComponent(model)}`);
+  const response = await fetch(`/api/estimate?url=${encodeURIComponent(url)}&model=${encodeURIComponent(model)}&device=${deviceSelect.value}`);
   const payload = await response.json();
   if (!response.ok) {
     etaEl.textContent = payload.detail || "予測できませんでした";
     return;
   }
   const minutes = Math.round((payload.duration || 0) / 60);
-  etaEl.textContent = `${payload.eta_label}（動画 ${minutes}分 / ${payload.model}）`;
+  etaEl.textContent = `${payload.eta_label}（動画 ${minutes}分 / ${payload.model} / ${deviceLabels[payload.device] || payload.device}）`;
 }
 
 function scheduleEstimate() {
@@ -745,6 +758,10 @@ function scheduleEstimate() {
 
 document.getElementById("url").addEventListener("input", scheduleEstimate);
 document.getElementById("model").addEventListener("change", scheduleEstimate);
+deviceSelect.addEventListener("change", () => {
+  localStorage.setItem(DEVICE_KEY, deviceSelect.value);
+  scheduleEstimate();
+});
 
 async function resumeActiveJob() {
   const active = await fetch("/api/jobs/active").then((res) => res.json());

@@ -159,7 +159,7 @@ def test_second_analyze_while_running_keeps_active_job(tmp_data, monkeypatch):
     started = threading.Event()
     release = threading.Event()
 
-    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None):
+    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None):
         if progress:
             progress("transcribe", "文字起こし 6/67")
         started.set()
@@ -261,7 +261,7 @@ def test_cancel_running_job(tmp_data, monkeypatch):
     reset_jobs()
     started = threading.Event()
 
-    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None):
+    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None):
         if progress:
             progress("transcribe", "文字起こし 6/67")
         started.set()

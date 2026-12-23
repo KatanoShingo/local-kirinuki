@@ -31,7 +31,13 @@ from app.sources import (
 )
 from app.storage import Storage
 from app.timeutil import format_timestamp
-from app.transcribe import DEFAULT_CPU_MODEL, DEFAULT_CUDA_MODEL, WHISPER_MODELS, normalize_model_name
+from app.transcribe import (
+    DEFAULT_CPU_MODEL,
+    DEFAULT_CUDA_MODEL,
+    WHISPER_MODELS,
+    normalize_device,
+    normalize_model_name,
+)
 
 STATIC_DIR = Path(__file__).resolve().parent / "static"
 
@@ -62,10 +68,11 @@ def create_app(store: Storage | None = None) -> FastAPI:
         }
 
     @app.get("/api/estimate")
-    def estimate(url: str, model: str = ""):
+    def estimate(url: str, model: str = "", device: str = ""):
         try:
             video_id = extract_video_id(url)
             model_name = normalize_model_name(model or None)
+            device_name = normalize_device(device)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
         runtime = detect_runtime()
@@ -74,13 +81,14 @@ def create_app(store: Storage | None = None) -> FastAPI:
         except Exception as exc:  # noqa: BLE001
             raise HTTPException(status_code=502, detail=describe_fetch_error("動画情報", exc)) from exc
         duration = float(meta.get("duration") or 0)
-        eta_seconds = estimate_analysis_seconds(duration, model_name, runtime["device"])
+        device_name = device_name or runtime["device"]
+        eta_seconds = estimate_analysis_seconds(duration, model_name, device_name)
         return {
             "video_id": video_id,
             "title": meta.get("title") or video_id,
             "duration": duration,
             "model": model_name,
-            "device": runtime["device"],
+            "device": device_name,
             "eta_seconds": eta_seconds,
             "eta_label": format_eta(eta_seconds),
         }
@@ -191,6 +199,7 @@ def create_app(store: Storage | None = None) -> FastAPI:
     async def analyze(
         url: str = Form(...),
         model: str = Form("large-v3-turbo"),
+        device: str = Form(""),
         audio: UploadFile | None = File(None),
         chat: UploadFile | None = File(None),
         comments: UploadFile | None = File(None),
@@ -198,8 +207,11 @@ def create_app(store: Storage | None = None) -> FastAPI:
         try:
             video_id = extract_video_id(url)
             model_name = normalize_model_name(model)
+            device_name = normalize_device(device)
         except ValueError as exc:
             raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if device_name == "cuda" and detect_runtime()["device"] != "cuda":
+            raise HTTPException(status_code=400, detail="GPUが使えないため、CPUを選んでください")
         active = get_active_job()
         if active:
             return {
@@ -220,7 +232,7 @@ def create_app(store: Storage | None = None) -> FastAPI:
             dest.write_bytes(await uploaded.read())
             uploads[key] = dest
         job_id, already_running = start_analysis_job(
-            url, storage, work_dir(), uploads or None, model_name
+            url, storage, work_dir(), uploads or None, model_name, device=device_name
         )
         return {"job_id": job_id, "video_id": video_id, "already_running": already_running}
 

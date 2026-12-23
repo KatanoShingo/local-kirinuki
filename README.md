@@ -18,7 +18,7 @@
 - Python 3.11
 - FFmpeg（`ffmpeg` / `ffprobe` が PATH にあること）
 - Node.js 22 以上（yt-dlp の YouTube 取得用）
-- できれば NVIDIA GPU。画面に検出したGPUを表示します。Whisperのレベルは画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。CUDA が使えない場合は CPU で処理します
+- できれば NVIDIA GPU。画面に検出したGPUを表示します。Whisperのレベルと、文字起こしに使う装置（GPU / CPU）は画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。CUDA が使えない場合は CPU を使います
 
 ## セットアップ
 

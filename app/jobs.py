@@ -88,9 +88,9 @@ def cancel_job(job_id: str) -> dict[str, Any] | None:
         return payload
 
 
-def _progress_for(job_id: str, model_name: str):
+def _progress_for(job_id: str, model_name: str, device: str | None = None):
     started = time.time()
-    runtime = detect_runtime()
+    device = device or detect_runtime()["device"]
     state = {"duration": 0.0, "processed": 0.0, "eta_total": 0}
 
     def progress(stage: str, message: str, detail: dict[str, Any] | None = None) -> None:
@@ -100,7 +100,7 @@ def _progress_for(job_id: str, model_name: str):
         if detail.get("duration"):
             state["duration"] = float(detail["duration"])
             state["eta_total"] = estimate_analysis_seconds(
-                state["duration"], model_name, runtime["device"]
+                state["duration"], model_name, device
             )
         if detail.get("processed_audio_sec") is not None:
             state["processed"] = float(detail["processed_audio_sec"])
@@ -109,7 +109,7 @@ def _progress_for(job_id: str, model_name: str):
             elapsed,
             state["processed"],
             state["duration"],
-            state["eta_total"] or estimate_analysis_seconds(state["duration"] or 600, model_name, runtime["device"]),
+            state["eta_total"] or estimate_analysis_seconds(state["duration"] or 600, model_name, device),
         )
         eta_label = format_eta(remain)
         display = message
@@ -139,6 +139,7 @@ def run_analysis(
     progress=None,
     model_name: str | None = None,
     should_cancel=None,
+    device: str | None = None,
 ) -> dict[str, Any]:
     model_name = normalize_model_name(model_name)
     video_id = extract_video_id(url)
@@ -168,6 +169,7 @@ def run_analysis(
             notify,
             model_name,
             cancelled,
+            device,
         )
     except AnalysisCancelled:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -183,6 +185,7 @@ def _run_analysis_body(
     notify,
     model_name: str,
     cancelled,
+    device: str | None = None,
 ) -> dict[str, Any]:
     notify("fetch", "YouTubeからデータを取得しています")
     fetched_raw = fetch_from_youtube(video_id, work_dir, notify)
@@ -225,6 +228,7 @@ def _run_analysis_body(
                 model_info,
                 model_name,
                 should_cancel=cancelled,
+                device=device,
             )
             sources["transcript"] = SourceResult(status="ok", detail=f"文字起こし {len(transcript)} 区間")
         except AnalysisCancelled:
@@ -271,6 +275,7 @@ def start_analysis_job(
     work_root: Path,
     uploads: dict[str, Path] | None = None,
     model_name: str | None = None,
+    device: str | None = None,
 ) -> tuple[str, bool]:
     model_name = normalize_model_name(model_name)
     global _ACTIVE_JOB_ID
@@ -287,6 +292,7 @@ def start_analysis_job(
             "message": "解析を開始しています",
             "url": url,
             "model": model_name,
+            "device": device,
         }
         _CANCEL_EVENTS[job_id] = threading.Event()
         _ACTIVE_JOB_ID = job_id
@@ -305,9 +311,10 @@ def start_analysis_job(
                             store,
                             work_root,
                             uploads,
-                            _progress_for(job_id, model_name),
+                            _progress_for(job_id, model_name, device),
                             model_name,
                             should_cancel=lambda: _is_cancelled(job_id),
+                            device=device,
                         )
                         if _is_cancelled(job_id):
                             raise AnalysisCancelled()

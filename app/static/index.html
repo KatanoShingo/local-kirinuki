@@ -31,6 +31,13 @@
             <span>Whisperのモデル</span>
             <select id="model" name="model"></select>
           </label>
+          <label>
+            <span>文字起こしに使う装置</span>
+            <select id="device" name="device">
+              <option value="cuda">GPU</option>
+              <option value="cpu">CPU</option>
+            </select>
+          </label>
           <p class="eta"><span>予測時間</span><strong id="eta-label">URLを入れると表示します</strong></p>
           <details>
             <summary>手元のファイルを使う</summary>

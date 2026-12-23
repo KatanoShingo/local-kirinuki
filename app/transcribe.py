@@ -13,6 +13,7 @@ ProgressFn = Callable[..., None]
 WHISPER_MODELS = ("tiny", "base", "small", "medium", "large-v3", "large-v3-turbo")
 DEFAULT_CUDA_MODEL = "large-v3-turbo"
 DEFAULT_CPU_MODEL = "small"
+DEVICE_LABELS = {"cuda": "GPU", "cpu": "CPU"}
 
 _MODEL = None
 _MODEL_INFO: dict[str, str] = {}
@@ -22,6 +23,16 @@ def normalize_model_name(model_name: str | None) -> str:
     name = (model_name or "").strip() or DEFAULT_CUDA_MODEL
     if name not in WHISPER_MODELS:
         raise ValueError("選べるWhisperレベルではありません")
+    return name
+
+
+def normalize_device(device: str | None) -> str | None:
+    """空なら None（GPUを試して、だめならCPU）。"""
+    name = (device or "").strip().lower()
+    if not name:
+        return None
+    if name not in DEVICE_LABELS:
+        raise ValueError("選べる装置はGPUかCPUです")
     return name
 
 
@@ -107,10 +118,19 @@ def _extract_chunk(audio_path: Path, start: float, end: float, dest: Path) -> No
     subprocess.check_call(command, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
 
 
-def _load_model(progress: ProgressFn | None = None, model_name: str | None = None) -> tuple[Any, dict[str, str]]:
+def _load_model(
+    progress: ProgressFn | None = None,
+    model_name: str | None = None,
+    device: str | None = None,
+) -> tuple[Any, dict[str, str]]:
     global _MODEL, _MODEL_INFO
     selected = normalize_model_name(model_name)
-    if _MODEL is not None and _MODEL_INFO.get("requested_model") == selected:
+    wanted = normalize_device(device)
+    if (
+        _MODEL is not None
+        and _MODEL_INFO.get("requested_model") == selected
+        and wanted in (None, _MODEL_INFO.get("device"))
+    ):
         return _MODEL, _MODEL_INFO
     add_cuda_dll_dirs()
     from faster_whisper import WhisperModel
@@ -121,11 +141,13 @@ def _load_model(progress: ProgressFn | None = None, model_name: str | None = Non
     ]
     if selected != DEFAULT_CPU_MODEL:
         attempts.append({"model": DEFAULT_CPU_MODEL, "device": "cpu", "compute_type": "int8"})
+    if wanted:
+        attempts = [attempt for attempt in attempts if attempt["device"] == wanted]
     last_error = None
     for attempt in attempts:
         try:
             if progress:
-                progress("model", f"{attempt['model']} を {attempt['device']} で準備しています")
+                progress("model", f"{attempt['model']} を {DEVICE_LABELS[attempt['device']]} で準備しています")
             model = WhisperModel(
                 attempt["model"],
                 device=attempt["device"],
@@ -144,7 +166,8 @@ def _load_model(progress: ProgressFn | None = None, model_name: str | None = Non
         except Exception as exc:  # noqa: BLE001
             last_error = exc
             continue
-    raise RuntimeError(f"Whisperモデルを読み込めませんでした: {last_error}")
+    where = f"{DEVICE_LABELS[wanted]}で" if wanted else ""
+    raise RuntimeError(f"Whisperモデルを{where}読み込めませんでした: {last_error}")
 
 
 def transcribe_audio(
@@ -154,6 +177,7 @@ def transcribe_audio(
     model_info_out: dict[str, str],
     model_name: str | None = None,
     should_cancel=None,
+    device: str | None = None,
 ) -> list[dict[str, Any]]:
     def check_cancel() -> None:
         if should_cancel and should_cancel():
@@ -164,7 +188,7 @@ def transcribe_audio(
     total = float(duration or probed or 0)
     chunks = plan_audio_chunks(total if total > 0 else 600.0)
     check_cancel()
-    model, info = _load_model(progress, model_name)
+    model, info = _load_model(progress, model_name, device)
     model_info_out.update(info)
     work = path.parent / "chunks"
     work.mkdir(parents=True, exist_ok=True)
