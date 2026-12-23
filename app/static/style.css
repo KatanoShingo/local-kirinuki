@@ -155,12 +155,31 @@ button[hidden], .button[hidden] { display: none; }
 }
 .hint, .meta { color: var(--muted); font-size: 13px; }
 
-.history { display: grid; gap: 2px; margin: 0 -8px; }
+.history {
+  display: grid;
+  gap: 2px;
+  margin: 0 -8px;
+  max-height: 376px;
+  overflow-y: scroll;
+  scrollbar-gutter: stable;
+  scrollbar-width: thin;
+  scrollbar-color: #b7b7b2 #f0f0ee;
+}
+.history::-webkit-scrollbar { width: 10px; }
+.history::-webkit-scrollbar-track {
+  background: #f0f0ee;
+  border-radius: 8px;
+}
+.history::-webkit-scrollbar-thumb {
+  background: #b7b7b2;
+  border-radius: 8px;
+}
 .history-item {
   display: flex;
   justify-content: space-between;
   align-items: center;
   gap: 8px;
+  min-height: 72px;
   padding: 8px;
   border-radius: 8px;
 }
