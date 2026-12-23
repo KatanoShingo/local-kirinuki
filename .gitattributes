@@ -1,2 +1,4 @@
 # Auto detect text files and perform LF normalization
 * text=auto
+# cmd.exe reads batch files as Shift-JIS on Japanese Windows
+*.bat text working-tree-encoding=CP932 eol=crlf

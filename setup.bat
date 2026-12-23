@@ -1,17 +1,20 @@
 @echo off
 setlocal
+chcp 932 >nul
 cd /d "%~dp0"
 where py >nul 2>nul
 if errorlevel 1 (
-  echo Python Launcher (py) が見つかりません。Python 3.11 を入れてください。
+  echo Python 3.11 の py が見つかりません。Python 3.11 を入れてください。
   pause
   exit /b 1
 )
-py -3.11 -m venv .venv
-if errorlevel 1 (
-  echo 仮想環境を作れませんでした。
-  pause
-  exit /b 1
+if not exist ".venv\Scripts\python.exe" (
+  py -3.11 -m venv .venv
+  if errorlevel 1 (
+    echo 仮想環境を作れませんでした。
+    pause
+    exit /b 1
+  )
 )
 ".venv\Scripts\python.exe" -m pip install -U pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt
