@@ -16,6 +16,7 @@
       <div><dt>GPU</dt><dd id="gpu-label">確認中</dd></div>
       <div><dt>言語</dt><dd>日本語</dd></div>
     </dl>
+    <button type="button" id="settings-open">設定</button>
   </header>
 
   <div class="layout">
@@ -150,6 +151,47 @@
         <textarea id="transcript-text" readonly spellcheck="false" aria-label="コピー用の文字起こし"></textarea>
       </div>
     </aside>
+  </div>
+
+  <div id="settings-panel" class="settings" hidden>
+    <div class="settings-card" role="dialog" aria-modal="true" aria-labelledby="settings-title">
+      <div class="settings-head">
+        <h2 id="settings-title">設定</h2>
+        <button type="button" id="settings-close" class="small">閉じる</button>
+      </div>
+      <p class="hint">手元のAI（Cursor、Claude Desktop、ChatGPTデスクトップアプリ）から、解析済みの配信の見どころを探せるようにします。AIは保存済みの結果を読むだけで、書き換えません。</p>
+      <p class="hint">下の場所は、このアプリをいま置いているフォルダから決まります。フォルダを移したら、設定文を貼り直してください。</p>
+      <p class="hint">例: 「『配信のタイトル』で〇〇の話題が出てくる見どころを探して」</p>
+      <p id="settings-status" class="meta" role="status"></p>
+
+      <section class="settings-block">
+        <h3>Cursor</h3>
+        <p class="meta">Cursor の MCP 設定（<code>~/.cursor/mcp.json</code>）に貼り、Cursor を再起動します。</p>
+        <textarea id="mcp-cursor" readonly spellcheck="false"></textarea>
+        <button type="button" class="small" data-copy="mcp-cursor">コピー</button>
+      </section>
+
+      <section class="settings-block">
+        <h3>Claude Desktop</h3>
+        <p class="meta">Claude Desktop の設定ファイル（<code>%APPDATA%\Claude\claude_desktop_config.json</code>）に貼り、Claude Desktop を再起動します。</p>
+        <textarea id="mcp-claude" readonly spellcheck="false"></textarea>
+        <button type="button" class="small" data-copy="mcp-claude">コピー</button>
+      </section>
+
+      <section class="settings-block">
+        <h3>ChatGPTデスクトップアプリ</h3>
+        <p class="meta">設定 → MCP servers → Add server で次の値を入れて保存し、Restart します。このPCで動く Work か Codex の会話で使えます。</p>
+        <dl class="settings-fields">
+          <dt>種類</dt><dd><code>STDIO</code></dd>
+          <dt>起動コマンド</dt><dd><code id="mcp-chatgpt-command"></code><button type="button" class="small" data-copy="mcp-chatgpt-command">コピー</button></dd>
+          <dt>引数</dt><dd><code id="mcp-chatgpt-args"></code><button type="button" class="small" data-copy="mcp-chatgpt-args">コピー</button></dd>
+          <dt>作業フォルダ</dt><dd><code id="mcp-chatgpt-cwd"></code><button type="button" class="small" data-copy="mcp-chatgpt-cwd">コピー</button></dd>
+        </dl>
+        <p class="meta">設定ファイル（<code>~/.codex/config.toml</code>）に直接書く場合は、次を貼ります。</p>
+        <textarea id="mcp-codex" readonly spellcheck="false"></textarea>
+        <button type="button" class="small" data-copy="mcp-codex">コピー</button>
+      </section>
+    </div>
   </div>
 
   <div id="cancel-dialog" class="dialog" hidden>

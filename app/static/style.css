@@ -493,3 +493,44 @@ button[hidden], .button[hidden] { display: none; }
   .result-head, .search { flex-direction: column; align-items: stretch; }
   .search select { width: 100%; }
 }
+
+.settings {
+  position: fixed;
+  inset: 0;
+  z-index: 20;
+  display: grid;
+  place-items: center;
+  padding: 24px;
+  background: rgba(24, 24, 27, 0.35);
+}
+.settings[hidden] { display: none; }
+.settings-card {
+  width: min(720px, 100%);
+  max-height: calc(100vh - 48px);
+  overflow: auto;
+  display: grid;
+  gap: 12px;
+  padding: 20px;
+  border-radius: 12px;
+  background: var(--surface);
+  box-shadow: var(--shadow);
+}
+.settings-head { display: flex; align-items: center; justify-content: space-between; }
+.settings-head h2 { font-size: 16px; }
+.settings-block { display: grid; gap: 6px; padding-top: 12px; border-top: 1px solid var(--line); }
+.settings-block h3 { font-size: 14px; }
+.settings-block textarea {
+  width: 100%;
+  min-height: 120px;
+  padding: 8px;
+  border: 1px solid var(--line-strong);
+  border-radius: 8px;
+  font-family: var(--mono);
+  font-size: 12px;
+  resize: vertical;
+}
+.settings-block button { justify-self: start; }
+.settings-fields { display: grid; grid-template-columns: 96px minmax(0, 1fr); gap: 6px 10px; margin: 0; font-size: 13px; }
+.settings-fields dt { color: var(--sub); }
+.settings-fields dd { display: flex; align-items: center; gap: 8px; margin: 0; min-width: 0; }
+.settings-fields code { overflow-wrap: anywhere; font-family: var(--mono); font-size: 12px; }

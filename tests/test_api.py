@@ -346,3 +346,14 @@ def test_analysis_returns_superchats(tmp_data):
     payload = client.get("/api/analyses/dQw4w9wgGcQ").json()
     assert payload["superchats"] == [{"t": 20.0, "text": "応援", "amount": "¥500"}]
     assert "スーパーチャット" in client.get("/").text
+
+
+def test_mcp_config_and_settings_panel_are_served(tmp_data):
+    client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
+    config = client.get("/api/mcp-config").json()
+    assert config["args"][0].endswith("mcp_server.py")
+    assert "midokoro-checker" in config["codex_toml"]
+    html = client.get("/").text
+    assert 'id="settings-open"' in html
+    assert 'id="settings-panel"' in html
+    assert 'id="mcp-chatgpt-command"' in html

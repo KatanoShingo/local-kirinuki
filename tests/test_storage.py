@@ -46,3 +46,33 @@ def test_list_and_delete(tmp_data):
     store.delete_analysis("aaaaaaaaaaa")
     assert store.get_analysis("aaaaaaaaaaa") is None
     assert store.list_analyses() == []
+
+
+def test_readonly_storage_reads_but_cannot_write(tmp_path):
+    import sqlite3
+
+    import pytest
+
+    path = tmp_path / "kirinuki.db"
+    writer = Storage(path)
+    writer.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "保存済み",
+            "duration": 60.0,
+            "status": "done",
+            "source_status": {},
+            "model_info": "",
+            "highlights": [],
+            "transcript": [{"start": 1.0, "end": 2.0, "text": "こんにちは"}],
+            "chat": [],
+            "comments": [],
+        }
+    )
+    reader = Storage(path, readonly=True)
+    assert reader.get_analysis("dQw4w9wgGcQ")["transcript"][0]["text"] == "こんにちは"
+    with pytest.raises(sqlite3.OperationalError):
+        reader.delete_analysis("dQw4w9wgGcQ")
+    with pytest.raises(FileNotFoundError):
+        Storage(tmp_path / "missing.db", readonly=True)

@@ -20,6 +20,7 @@ from app.highlights import (
     split_queries,
 )
 from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job
+from app.mcp_config import mcp_client_config
 from app.sources import (
     describe_fetch_error,
     extract_video_id,
@@ -54,6 +55,10 @@ def create_app(store: Storage | None = None) -> FastAPI:
     @app.get("/api/health")
     def health():
         return {"ok": True, "host": HOST, "port": PORT}
+
+    @app.get("/api/mcp-config")
+    def mcp_config():
+        return mcp_client_config()
 
     @app.get("/api/system")
     def system_info():

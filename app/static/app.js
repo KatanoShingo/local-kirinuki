@@ -789,3 +789,42 @@ loadSystemInfo().catch(() => {
 });
 loadHistory();
 resumeActiveJob();
+
+const settingsPanel = document.getElementById("settings-panel");
+const settingsStatus = document.getElementById("settings-status");
+
+async function openSettings() {
+  settingsPanel.hidden = false;
+  settingsStatus.textContent = "";
+  try {
+    const config = await fetch("/api/mcp-config").then((res) => res.json());
+    document.getElementById("mcp-cursor").value = config.cursor;
+    document.getElementById("mcp-claude").value = config.claude_desktop;
+    document.getElementById("mcp-codex").value = config.codex_toml;
+    document.getElementById("mcp-chatgpt-command").textContent = config.chatgpt_desktop.command;
+    document.getElementById("mcp-chatgpt-args").textContent = config.chatgpt_desktop.args.join(" ");
+    document.getElementById("mcp-chatgpt-cwd").textContent = config.chatgpt_desktop.cwd;
+  } catch (error) {
+    settingsStatus.textContent = "設定文を読み込めませんでした。サーバーが動いているか確認してください。";
+  }
+}
+
+document.getElementById("settings-open").addEventListener("click", openSettings);
+document.getElementById("settings-close").addEventListener("click", () => {
+  settingsPanel.hidden = true;
+});
+settingsPanel.addEventListener("click", async (event) => {
+  if (event.target === settingsPanel) {
+    settingsPanel.hidden = true;
+    return;
+  }
+  const button = event.target.closest("[data-copy]");
+  if (!button) return;
+  const source = document.getElementById(button.dataset.copy);
+  try {
+    await navigator.clipboard.writeText(source.value ?? source.textContent);
+    settingsStatus.textContent = "コピーしました";
+  } catch (error) {
+    settingsStatus.textContent = "コピーできませんでした。文字を選んでコピーしてください。";
+  }
+});
