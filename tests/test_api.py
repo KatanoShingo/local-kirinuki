@@ -366,3 +366,48 @@ def test_mcp_config_and_settings_panel_are_served(tmp_data):
     assert 'id="settings-open"' in html
     assert 'id="settings-panel"' in html
     assert 'id="mcp-chatgpt-command"' in html
+    script = client.get("/static/app.js").text
+    assert 'data-retry="' in script or "data-retry=" in script
+
+
+def test_retry_starts_a_job_for_saved_analysis(tmp_data, monkeypatch):
+    store = Storage(tmp_data / "kirinuki.db")
+    store.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "保存済み",
+            "duration": 30.0,
+            "status": "done",
+            "source_status": {"chat": {"status": "failed", "detail": "チャットなし"}},
+            "model_info": "",
+            "highlights": [],
+            "transcript": [{"start": 1.0, "end": 2.0, "text": "残す"}],
+            "chat": [],
+            "comments": [],
+        }
+    )
+
+    def fake_retry(video_id, source, store, work_root, progress=None, model_name=None, should_cancel=None, device=None):
+        payload = store.get_analysis(video_id)
+        payload["chat"] = [{"t": 4.0, "text": "草"}]
+        payload["source_status"] = {"chat": {"status": "ok", "detail": "チャット 1 件"}}
+        store.save_analysis(payload)
+        return payload
+
+    monkeypatch.setattr("app.jobs.retry_source", fake_retry)
+    reset_jobs()
+    client = TestClient(create_app(store))
+    response = client.post("/api/analyses/dQw4w9wgGcQ/retry", data={"source": "chat"})
+    assert response.status_code == 200
+    job_id = response.json()["job_id"]
+    for _ in range(40):
+        job = client.get(f"/api/jobs/{job_id}").json()
+        if job.get("status") in {"done", "error"}:
+            break
+        time.sleep(0.05)
+    assert job["status"] == "done"
+    saved = client.get("/api/analyses/dQw4w9wgGcQ").json()
+    assert saved["chat"][0]["text"] == "草"
+    assert saved["transcript"][0]["text"] == "残す"
+    reset_jobs()

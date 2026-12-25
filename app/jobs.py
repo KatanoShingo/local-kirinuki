@@ -12,6 +12,9 @@ from app.highlights import find_highlights
 from app.sources import (
     SourceResult,
     extract_video_id,
+    fetch_audio,
+    fetch_chat,
+    fetch_comments,
     fetch_from_youtube,
     load_chat_file,
     load_comment_records,
@@ -267,6 +270,235 @@ def _run_analysis_body(
     shutil.rmtree(work_dir, ignore_errors=True)
     notify("done", "解析が完了しました")
     return payload
+
+
+RETRY_SOURCES = {"audio", "chat", "comments", "transcript"}
+RETRY_LABELS = {
+    "audio": "音声",
+    "chat": "チャット",
+    "comments": "通常コメント",
+    "transcript": "文字起こし",
+}
+
+
+def _saved_model_device(payload: dict[str, Any]) -> tuple[str | None, str | None]:
+    raw = str(payload.get("model_info") or "")
+    model, _, device = raw.partition("/")
+    return (model or None), (device or None)
+
+
+def _refresh_highlights(payload: dict[str, Any]) -> None:
+    payload["highlights"] = find_highlights(
+        payload.get("chat") or [],
+        payload.get("comments") or [],
+        payload.get("transcript") or [],
+        payload.get("duration"),
+    )
+
+
+def retry_source(
+    video_id: str,
+    source: str,
+    store: Storage,
+    work_root: Path,
+    progress=None,
+    model_name: str | None = None,
+    should_cancel=None,
+    device: str | None = None,
+) -> dict[str, Any]:
+    if source not in RETRY_SOURCES:
+        raise ValueError("再取得できる項目ではありません")
+    payload = store.get_analysis(video_id)
+    if not payload:
+        raise ValueError("解析結果がありません")
+
+    work_dir = Path(work_root) / video_id / f"retry-{source}"
+    if work_dir.exists():
+        shutil.rmtree(work_dir, ignore_errors=True)
+    work_dir.mkdir(parents=True, exist_ok=True)
+    raw_notify = progress or (lambda stage, message, detail=None: None)
+
+    def cancelled() -> bool:
+        return bool(should_cancel and should_cancel())
+
+    def notify(stage: str, message: str, detail: dict[str, Any] | None = None) -> None:
+        if cancelled():
+            raise AnalysisCancelled()
+        raw_notify(stage, message, detail)
+        if cancelled():
+            raise AnalysisCancelled()
+
+    saved_model, saved_device = _saved_model_device(payload)
+    model_name = normalize_model_name(model_name or saved_model)
+    device = device or saved_device
+    source_status = dict(payload.get("source_status") or {})
+    duration = payload.get("duration")
+    label = RETRY_LABELS[source]
+
+    try:
+        notify("fetch", f"{label}を再取得しています")
+        if source == "chat":
+            result = fetch_chat(video_id, work_dir / "chat", notify)
+            source_status["chat"] = result.as_status()
+            if result.status == "ok":
+                items = result.items
+                if duration:
+                    items = [item for item in items if float(item["t"]) <= float(duration) + 1]
+                payload["chat"] = items
+                payload["superchat_checked"] = True
+        elif source == "comments":
+            result = fetch_comments(video_id, work_dir / "comments", duration, notify)
+            source_status["comments"] = result.as_status()
+            if result.status == "ok":
+                records = result.items
+                mentions = mentions_from_records(records)
+                if duration:
+                    mentions = [item for item in mentions if float(item["t"]) <= float(duration) + 1]
+                payload["comment_texts"] = records
+                payload["comments"] = mentions
+        else:
+            audio = fetch_audio(video_id, work_dir / "audio", notify)
+            source_status["audio"] = audio.as_status()
+            if audio.status == "ok" and audio.path:
+                if not duration:
+                    duration = probe_duration(audio.path)
+                    payload["duration"] = duration
+                notify("transcribe", "Whisperで文字起こししています")
+                model_info: dict[str, str] = {}
+                try:
+                    transcript = transcribe_audio(
+                        audio.path,
+                        duration,
+                        notify,
+                        model_info,
+                        model_name,
+                        should_cancel=cancelled,
+                        device=device,
+                    )
+                    payload["transcript"] = transcript
+                    payload["model_info"] = "/".join(
+                        part for part in [model_info.get("model"), model_info.get("device")] if part
+                    )
+                    source_status["transcript"] = {
+                        "status": "ok",
+                        "detail": f"文字起こし {len(transcript)} 区間",
+                    }
+                except AnalysisCancelled:
+                    raise
+                except Exception as exc:  # noqa: BLE001
+                    source_status["transcript"] = {
+                        "status": "failed",
+                        "detail": f"文字起こしに失敗しました: {exc}",
+                    }
+            elif source == "transcript":
+                source_status["transcript"] = {
+                    "status": "failed",
+                    "detail": "音声がないため文字起こしできません",
+                }
+
+        payload["source_status"] = source_status
+        _refresh_highlights(payload)
+        if cancelled():
+            raise AnalysisCancelled()
+        store.save_analysis(payload)
+        failed = (source_status.get(source) or {}).get("status") != "ok"
+        if source in {"audio", "transcript"} and (source_status.get("transcript") or {}).get("status") != "ok":
+            failed = True
+        notify("done", f"{label}を再取得できませんでした" if failed else f"{label}を再取得しました")
+        return payload
+    except AnalysisCancelled:
+        raise
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+def start_retry_job(
+    video_id: str,
+    source: str,
+    store: Storage,
+    work_root: Path,
+    model_name: str | None = None,
+    device: str | None = None,
+) -> tuple[str, bool]:
+    if source not in RETRY_SOURCES:
+        raise ValueError("再取得できる項目ではありません")
+    global _ACTIVE_JOB_ID
+    with _LOCK:
+        if _ACTIVE_JOB_ID:
+            active = _JOBS.get(_ACTIVE_JOB_ID)
+            if active and active.get("status") in {"queued", "running", "cancelling"}:
+                return _ACTIVE_JOB_ID, True
+        job_id = uuid.uuid4().hex
+        _JOBS[job_id] = {
+            "id": job_id,
+            "status": "queued",
+            "stage": "queued",
+            "message": f"{RETRY_LABELS[source]}を再取得しています",
+            "video_id": video_id,
+            "source": source,
+            "model": model_name,
+            "device": device,
+        }
+        _CANCEL_EVENTS[job_id] = threading.Event()
+        _ACTIVE_JOB_ID = job_id
+
+    saved = store.get_analysis(video_id) or {}
+    saved_model, saved_device = _saved_model_device(saved)
+    progress_model = normalize_model_name(model_name or saved_model)
+    progress_device = device or saved_device
+
+    def worker() -> None:
+        global _ACTIVE_JOB_ID
+        with _WORKER:
+            try:
+                if _is_cancelled(job_id):
+                    _update(job_id, status="cancelled", stage="cancelled", message="再取得を中断しました")
+                else:
+                    _update(job_id, status="running", stage="start", message="再取得を開始しました")
+                    try:
+                        result = retry_source(
+                            video_id,
+                            source,
+                            store,
+                            work_root,
+                            _progress_for(job_id, progress_model, progress_device),
+                            model_name,
+                            should_cancel=lambda: _is_cancelled(job_id),
+                            device=device,
+                        )
+                        if _is_cancelled(job_id):
+                            raise AnalysisCancelled()
+                        status = (result.get("source_status") or {}).get(source) or {}
+                        ok = status.get("status") == "ok"
+                        if source in {"audio", "transcript"}:
+                            ok = ((result.get("source_status") or {}).get("transcript") or {}).get("status") == "ok"
+                        _update(
+                            job_id,
+                            status="done",
+                            stage="done",
+                            message=(
+                                f"{RETRY_LABELS[source]}を再取得しました"
+                                if ok
+                                else status.get("detail") or f"{RETRY_LABELS[source]}を再取得できませんでした"
+                            ),
+                            video_id=video_id,
+                            result=result,
+                        )
+                    except AnalysisCancelled:
+                        _update(job_id, status="cancelled", stage="cancelled", message="再取得を中断しました")
+                    except Exception as exc:  # noqa: BLE001
+                        if _is_cancelled(job_id):
+                            _update(job_id, status="cancelled", stage="cancelled", message="再取得を中断しました")
+                        else:
+                            _update(job_id, status="error", stage="error", message=str(exc), error=str(exc))
+            finally:
+                with _LOCK:
+                    _CANCEL_EVENTS.pop(job_id, None)
+                    if _ACTIVE_JOB_ID == job_id:
+                        _ACTIVE_JOB_ID = None
+
+    threading.Thread(target=worker, daemon=True).start()
+    return job_id, False
 
 
 def start_analysis_job(

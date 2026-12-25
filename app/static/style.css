@@ -213,6 +213,7 @@ button[hidden], .button[hidden] { display: none; }
 .badges .chip.ok::before { background: var(--ok); }
 .badges .chip.failed::before { background: var(--bad); }
 .badges .chip strong { display: none; }
+.badges .chip button { margin-left: 2px; }
 
 .tabs-head {
   display: flex;

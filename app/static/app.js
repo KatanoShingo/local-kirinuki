@@ -5,6 +5,7 @@ const resultPanel = document.getElementById("result-panel");
 const historyEl = document.getElementById("history");
 let currentVideoId = null;
 let currentJobId = null;
+let retrying = false;
 let pollTimer = null;
 let estimateTimer = null;
 const cancelBtn = document.getElementById("cancel-btn");
@@ -28,6 +29,7 @@ function setBusy(busy) {
   cancelBtn.disabled = false;
   if (!busy) {
     currentJobId = null;
+    retrying = false;
     cancelDialog.hidden = true;
   }
 }
@@ -42,6 +44,12 @@ function watchJob(jobId) {
 
 function openCancelDialog() {
   if (!currentJobId) return;
+  const text = document.getElementById("cancel-dialog-text");
+  if (text) {
+    text.textContent = retrying
+      ? "再取得をやめます。保存済みの結果はそのまま残ります。"
+      : "途中までの結果は保存されません。";
+  }
   cancelDialog.hidden = false;
 }
 
@@ -113,7 +121,10 @@ function renderResult(data) {
   const labels = { audio: "音声", chat: "チャット", comments: "通常コメント", transcript: "文字起こし" };
   document.getElementById("source-status").innerHTML = Object.entries(labels).map(([key, label]) => {
     const entry = (data.source_status || {})[key] || {};
-    return `<div class="chip ${entry.status || ""}"><strong>${label}</strong><div class="meta">${escapeHtml(statusLabel(entry))}</div></div>`;
+    const retry = entry.status === "failed"
+      ? `<button type="button" class="small" data-retry="${key}">再取得</button>`
+      : "";
+    return `<div class="chip ${entry.status || ""}"><strong>${label}</strong><div class="meta">${escapeHtml(statusLabel(entry))}</div>${retry}</div>`;
   }).join("");
 
   currentAnalysis = data;
@@ -690,6 +701,30 @@ document.getElementById("search-form").addEventListener("submit", async (event) 
   document.getElementById("search-hits").innerHTML = hits.length
     ? hits.map((hit) => cardHtml(currentVideoId, { ...hit, reasons: [`一致: ${(hit.queries || []).join(", ")}`] }, false)).join("")
     : `<p class="hint">一致するコメントや発言はありません。</p>`;
+});
+
+document.getElementById("source-status").addEventListener("click", async (event) => {
+  const source = event.target.dataset.retry;
+  if (!source || !currentVideoId) return;
+  const body = new FormData();
+  body.append("source", source);
+  body.append("model", document.getElementById("model").value);
+  body.append("device", deviceSelect.value);
+  progressEl.hidden = false;
+  progressEl.textContent = "再取得を開始しています";
+  retrying = true;
+  setBusy(true);
+  const response = await fetch(`/api/analyses/${currentVideoId}/retry`, { method: "POST", body });
+  const payload = await response.json();
+  if (!response.ok) {
+    setBusy(false);
+    progressEl.textContent = payload.detail || "再取得を開始できませんでした";
+    return;
+  }
+  if (payload.already_running) {
+    progressEl.textContent = payload.message || "いま別の解析が進んでいます";
+  }
+  watchJob(payload.job_id);
 });
 
 historyEl.addEventListener("click", async (event) => {

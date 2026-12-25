@@ -19,7 +19,7 @@ from app.highlights import (
     search_transcript,
     split_queries,
 )
-from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job
+from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job, start_retry_job
 from app.mcp_config import mcp_client_config
 from app.sources import (
     describe_fetch_error,
@@ -203,6 +203,44 @@ def create_app(store: Storage | None = None) -> FastAPI:
         payload["source_status"] = source_status
         storage.save_analysis(payload)
         return {"ok": True, "count": len(records), "detail": result.detail}
+
+    @app.post("/api/analyses/{video_id}/retry")
+    def retry_analysis(
+        video_id: str,
+        source: str = Form(...),
+        model: str = Form(""),
+        device: str = Form(""),
+    ):
+        payload = storage.get_analysis(video_id)
+        if not payload:
+            raise HTTPException(status_code=404, detail="解析結果がありません")
+        try:
+            model_name = normalize_model_name(model) if model else None
+            device_name = normalize_device(device)
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        if device_name == "cuda" and detect_runtime()["device"] != "cuda":
+            raise HTTPException(status_code=400, detail="GPUが使えないため、CPUを選んでください")
+        active = get_active_job()
+        if active:
+            return {
+                "job_id": active["job_id"],
+                "video_id": active.get("video_id") or video_id,
+                "already_running": True,
+                "message": active.get("message") or "解析中です",
+            }
+        try:
+            job_id, already_running = start_retry_job(
+                video_id,
+                source,
+                storage,
+                work_dir(),
+                model_name,
+                device=device_name,
+            )
+        except ValueError as exc:
+            raise HTTPException(status_code=400, detail=str(exc)) from exc
+        return {"job_id": job_id, "video_id": video_id, "already_running": already_running}
 
     @app.post("/api/analyze")
     async def analyze(
