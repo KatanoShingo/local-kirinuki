@@ -19,6 +19,9 @@ def test_index_is_served(tmp_data):
     assert 'id="platform"' in response.text
     assert 'value="youtube" selected' in response.text
     assert ">Twitch</option>" in response.text
+    script = client.get("/static/app.js").text
+    assert "サーバーに接続できません" in script
+    assert "notePollFailure" in script
 
 
 def test_favicon_is_served(tmp_data):

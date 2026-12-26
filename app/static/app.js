@@ -8,6 +8,8 @@ let currentJobId = null;
 let retrying = false;
 let pollTimer = null;
 let estimateTimer = null;
+let pollFailures = 0;
+const SERVER_LOST = "サーバーに接続できません。start.bat が動いているか確認して、ページを再読み込みしてください。";
 const cancelBtn = document.getElementById("cancel-btn");
 const cancelDialog = document.getElementById("cancel-dialog");
 const DEVICE_KEY = "whisperDevice";
@@ -41,6 +43,7 @@ function setBusy(busy) {
 
 function watchJob(jobId) {
   currentJobId = jobId;
+  pollFailures = 0;
   clearInterval(pollTimer);
   setBusy(true);
   pollTimer = setInterval(() => pollJob(jobId), 1000);
@@ -674,8 +677,36 @@ function escapeHtml(value) {
     .replaceAll('"', "&quot;");
 }
 
+function notePollFailure() {
+  pollFailures += 1;
+  if (pollFailures < 3) return;
+  clearInterval(pollTimer);
+  setBusy(false);
+  progressEl.textContent = SERVER_LOST;
+}
+
 async function pollJob(jobId) {
-  const job = await fetch(`/api/jobs/${jobId}`).then((res) => res.json());
+  let response;
+  try {
+    response = await fetch(`/api/jobs/${jobId}`);
+  } catch {
+    notePollFailure();
+    return;
+  }
+  let job;
+  try {
+    job = await response.json();
+  } catch {
+    notePollFailure();
+    return;
+  }
+  if (!response.ok) {
+    clearInterval(pollTimer);
+    setBusy(false);
+    progressEl.textContent = job.detail || "進捗を確認できません。ページを再読み込みしてください。";
+    return;
+  }
+  pollFailures = 0;
   progressEl.hidden = false;
   progressEl.textContent = job.message || job.stage;
   if (job.status === "done") {
@@ -714,17 +745,22 @@ form.addEventListener("submit", async (event) => {
   progressEl.hidden = false;
   progressEl.textContent = "解析を開始しています";
   setBusy(true);
-  const response = await fetch("/api/analyze", { method: "POST", body });
-  const payload = await response.json();
-  if (!response.ok) {
+  try {
+    const response = await fetch("/api/analyze", { method: "POST", body });
+    const payload = await response.json();
+    if (!response.ok) {
+      setBusy(false);
+      progressEl.textContent = payload.detail || "開始できませんでした";
+      return;
+    }
+    if (payload.already_running) {
+      progressEl.textContent = payload.message || "いま別の解析が進んでいます";
+    }
+    watchJob(payload.job_id);
+  } catch {
     setBusy(false);
-    progressEl.textContent = payload.detail || "開始できませんでした";
-    return;
+    progressEl.textContent = SERVER_LOST;
   }
-  if (payload.already_running) {
-    progressEl.textContent = payload.message || "いま別の解析が進んでいます";
-  }
-  watchJob(payload.job_id);
 });
 
 document.getElementById("search-form").addEventListener("submit", async (event) => {
@@ -770,17 +806,22 @@ document.getElementById("source-status").addEventListener("click", async (event)
   progressEl.textContent = "再取得を開始しています";
   retrying = true;
   setBusy(true);
-  const response = await fetch(`/api/analyses/${currentVideoId}/retry`, { method: "POST", body });
-  const payload = await response.json();
-  if (!response.ok) {
+  try {
+    const response = await fetch(`/api/analyses/${currentVideoId}/retry`, { method: "POST", body });
+    const payload = await response.json();
+    if (!response.ok) {
+      setBusy(false);
+      progressEl.textContent = payload.detail || "再取得を開始できませんでした";
+      return;
+    }
+    if (payload.already_running) {
+      progressEl.textContent = payload.message || "いま別の解析が進んでいます";
+    }
+    watchJob(payload.job_id);
+  } catch {
     setBusy(false);
-    progressEl.textContent = payload.detail || "再取得を開始できませんでした";
-    return;
+    progressEl.textContent = SERVER_LOST;
   }
-  if (payload.already_running) {
-    progressEl.textContent = payload.message || "いま別の解析が進んでいます";
-  }
-  watchJob(payload.job_id);
 });
 
 historyEl.addEventListener("click", async (event) => {
