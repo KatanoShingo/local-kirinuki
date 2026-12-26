@@ -123,6 +123,16 @@ function applyPlatformForm() {
   document.getElementById("comments-field").hidden = platform === "twitch";
 }
 
+function formatStreamDate(value) {
+  const match = String(value || "").match(/^(\d{4})-(\d{2})-(\d{2})/);
+  return match ? `${match[1]}/${match[2]}/${match[3]}` : "";
+}
+
+function historyMeta(item) {
+  const platform = item.platform === "twitch" ? "Twitch" : "YouTube";
+  return [formatStreamDate(item.streamed_at), platform].filter(Boolean).join(" / ");
+}
+
 async function loadHistory() {
   const items = await fetch("/api/analyses").then((res) => res.json());
   if (!items.length) {
@@ -133,7 +143,7 @@ async function loadHistory() {
     <div class="history-item">
       <div>
         <strong>${escapeHtml(item.title || item.video_id)}</strong>
-        <div class="meta">${escapeHtml(item.platform === "twitch" ? "Twitch" : "YouTube")} / ${escapeHtml(item.video_id)}</div>
+        <div class="meta">${escapeHtml(historyMeta(item))}</div>
       </div>
       <div class="row">
         <button type="button" class="small" data-open="${item.video_id}">開く</button>
@@ -150,7 +160,6 @@ function renderResult(data) {
   const platform = analysisPlatform(data);
   document.getElementById("result-meta").textContent = [
     platform === "twitch" ? "Twitch" : "YouTube",
-    data.video_id,
     data.model_info ? `文字起こし: ${data.model_info}` : "文字起こしなし",
   ].join(" / ");
   const openVideo = document.getElementById("open-video");

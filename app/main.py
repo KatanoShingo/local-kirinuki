@@ -113,7 +113,22 @@ def create_app(store: Storage | None = None) -> FastAPI:
 
     @app.get("/api/analyses")
     def list_analyses():
-        return storage.list_analyses()
+        rows = storage.list_analyses()
+        if storage.readonly:
+            return rows
+        for row in rows:
+            if row.get("streamed_at"):
+                continue
+            try:
+                meta = fetch_metadata(row["video_id"])
+            except Exception:  # noqa: BLE001
+                continue
+            streamed_at = meta.get("streamed_at")
+            if not streamed_at:
+                continue
+            storage.set_streamed_at(row["video_id"], streamed_at)
+            row["streamed_at"] = streamed_at
+        return rows
 
     @app.get("/api/analyses/{video_id}")
     def get_analysis(video_id: str, bin_sec: int | None = Query(None, ge=10, le=3600)):

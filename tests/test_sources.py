@@ -127,3 +127,20 @@ def test_other_fetch_errors_keep_detail():
     from app.sources import describe_fetch_error
 
     assert describe_fetch_error("音声", Exception("boom")) == "音声を取得できませんでした: boom"
+
+
+def test_stream_date_prefers_release_timestamp_then_timestamp_then_upload_date():
+    from datetime import datetime
+
+    from app.sources import stream_date_from_info
+
+    release = 1798262997
+    started = 1798197566
+    assert stream_date_from_info(
+        {"release_timestamp": release, "timestamp": started, "upload_date": "20200101"}
+    ) == datetime.fromtimestamp(release).strftime("%Y-%m-%d")
+    assert stream_date_from_info({"timestamp": started, "upload_date": "20200101"}) == datetime.fromtimestamp(
+        started
+    ).strftime("%Y-%m-%d")
+    assert stream_date_from_info({"upload_date": "20261225"}) == "2026-12-25"
+    assert stream_date_from_info({}) is None

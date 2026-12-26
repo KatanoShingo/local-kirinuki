@@ -21,6 +21,7 @@ def test_save_and_reload_analysis(tmp_data):
     loaded = store.get_analysis("dQw4w9wgGcQ")
     assert loaded["title"] == "テスト配信"
     assert loaded["platform"] == "youtube"
+    assert loaded["streamed_at"] is None
     assert loaded["transcript"][0]["text"] == "こんにちは"
     assert loaded["chat"][0]["text"] == "草"
     assert "author" not in loaded["chat"][0]
@@ -43,10 +44,36 @@ def test_list_and_delete(tmp_data):
             "comments": [],
         }
     )
-    assert len(store.list_analyses()) == 1
+    listed = store.list_analyses()
+    assert len(listed) == 1
+    assert listed[0]["streamed_at"] is None
     store.delete_analysis("aaaaaaaaaaa")
     assert store.get_analysis("aaaaaaaaaaa") is None
     assert store.list_analyses() == []
+
+
+def test_save_and_list_streamed_at(tmp_data):
+    store = Storage(tmp_data / "kirinuki.db")
+    store.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "テスト配信",
+            "duration": 120.0,
+            "status": "done",
+            "source_status": {},
+            "model_info": "",
+            "highlights": [],
+            "transcript": [],
+            "chat": [],
+            "comments": [],
+            "streamed_at": "2026-12-25",
+        }
+    )
+    assert store.get_analysis("dQw4w9wgGcQ")["streamed_at"] == "2026-12-25"
+    assert store.list_analyses()[0]["streamed_at"] == "2026-12-25"
+    store.set_streamed_at("dQw4w9wgGcQ", "2026-12-26")
+    assert store.list_analyses()[0]["streamed_at"] == "2026-12-26"
 
 
 def test_readonly_storage_reads_but_cannot_write(tmp_path):

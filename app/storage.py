@@ -88,6 +88,8 @@ class Storage:
                 conn.execute("ALTER TABLE analyses ADD COLUMN superchat_checked INTEGER NOT NULL DEFAULT 0")
             if "platform" not in analysis_columns:
                 conn.execute("ALTER TABLE analyses ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'")
+            if "streamed_at" not in analysis_columns:
+                conn.execute("ALTER TABLE analyses ADD COLUMN streamed_at TEXT")
 
     def save_analysis(self, payload: dict[str, Any]) -> None:
         video_id = payload["video_id"]
@@ -106,8 +108,8 @@ class Storage:
                 """
                 INSERT OR REPLACE INTO analyses (
                     video_id, url, title, duration, created_at, updated_at,
-                    status, source_status, model_info, highlights, superchat_checked, platform
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, source_status, model_info, highlights, superchat_checked, platform, streamed_at
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     video_id,
@@ -122,6 +124,7 @@ class Storage:
                     json.dumps(payload.get("highlights") or [], ensure_ascii=False),
                     1 if payload.get("superchat_checked") else 0,
                     payload.get("platform") or "youtube",
+                    payload.get("streamed_at"),
                 ),
             )
             for idx, segment in enumerate(payload.get("transcript") or []):
@@ -199,6 +202,7 @@ class Storage:
             "url": row["url"],
             "title": row["title"],
             "duration": row["duration"],
+            "streamed_at": row["streamed_at"] if "streamed_at" in row.keys() else None,
             "created_at": row["created_at"],
             "updated_at": row["updated_at"],
             "status": row["status"],
@@ -224,12 +228,20 @@ class Storage:
                 "url": row["url"],
                 "title": row["title"],
                 "duration": row["duration"],
+                "streamed_at": row["streamed_at"] if "streamed_at" in row.keys() else None,
                 "updated_at": row["updated_at"],
                 "status": row["status"],
                 "source_status": json.loads(row["source_status"] or "{}"),
             }
             for row in rows
         ]
+
+    def set_streamed_at(self, video_id: str, streamed_at: str) -> None:
+        with self._connect() as conn:
+            conn.execute(
+                "UPDATE analyses SET streamed_at = ? WHERE video_id = ?",
+                (streamed_at, video_id),
+            )
 
     def delete_analysis(self, video_id: str) -> None:
         with self._connect() as conn:

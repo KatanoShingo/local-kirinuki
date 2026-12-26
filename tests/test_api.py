@@ -22,6 +22,8 @@ def test_index_is_served(tmp_data):
     script = client.get("/static/app.js").text
     assert "サーバーに接続できません" in script
     assert "notePollFailure" in script
+    assert "streamed_at" in script
+    assert "item.video_id].filter(Boolean)" not in script
 
 
 def test_favicon_is_served(tmp_data):
@@ -81,7 +83,11 @@ def test_analyze_rejects_url_that_does_not_match_platform(tmp_data):
     assert "一致しません" in response.json()["detail"]
 
 
-def test_search_saved_analysis_without_reanalyze(tmp_data):
+def test_search_saved_analysis_without_reanalyze(tmp_data, monkeypatch):
+    monkeypatch.setattr(
+        "app.main.fetch_metadata",
+        lambda video_id: {"title": "保存済み", "duration": 90, "live_status": "was_live", "streamed_at": None},
+    )
     store = Storage(tmp_data / "kirinuki.db")
     store.save_analysis(
         {
@@ -107,6 +113,7 @@ def test_search_saved_analysis_without_reanalyze(tmp_data):
     assert hits[0]["start"] == 11.0
     listed = client.get("/api/analyses").json()
     assert listed[0]["video_id"] == "dQw4w9wgGcQ"
+    assert listed[0]["streamed_at"] is None
 
 
 def test_search_comment_scope_returns_comment_hits(tmp_data):
@@ -427,3 +434,35 @@ def test_retry_starts_a_job_for_saved_analysis(tmp_data, monkeypatch):
     assert saved["chat"][0]["text"] == "草"
     assert saved["transcript"][0]["text"] == "残す"
     reset_jobs()
+
+
+def test_history_backfills_missing_stream_date(tmp_data, monkeypatch):
+    store = Storage(tmp_data / "kirinuki.db")
+    store.save_analysis(
+        {
+            "video_id": "dQw4w9wgGcQ",
+            "url": "https://www.youtube.com/watch?v=dQw4w9wgGcQ",
+            "title": "保存済み",
+            "duration": 90.0,
+            "status": "done",
+            "source_status": {},
+            "model_info": "",
+            "highlights": [],
+            "transcript": [],
+            "chat": [],
+            "comments": [],
+        }
+    )
+    monkeypatch.setattr(
+        "app.main.fetch_metadata",
+        lambda video_id: {
+            "title": "保存済み",
+            "duration": 90,
+            "live_status": "was_live",
+            "streamed_at": "2026-12-25",
+        },
+    )
+    client = TestClient(create_app(store))
+    listed = client.get("/api/analyses").json()
+    assert listed[0]["streamed_at"] == "2026-12-25"
+    assert store.list_analyses()[0]["streamed_at"] == "2026-12-25"

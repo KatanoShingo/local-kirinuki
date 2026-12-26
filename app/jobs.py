@@ -265,6 +265,7 @@ def _run_analysis_body(
         "url": analysis_watch_url(video_id, platform=platform),
         "title": fetched_raw.get("title") or video_id,
         "duration": duration,
+        "streamed_at": fetched_raw.get("streamed_at"),
         "status": "done",
         "source_status": _status_map(sources),
         "model_info": "/".join(part for part in [model_info.get("model"), model_info.get("device")] if part),

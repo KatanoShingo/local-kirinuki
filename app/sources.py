@@ -4,6 +4,7 @@ import json
 import re
 import shutil
 from dataclasses import dataclass, field
+from datetime import datetime
 from pathlib import Path
 from typing import Any, Callable
 from urllib.parse import parse_qs, urlparse
@@ -355,6 +356,23 @@ def _cancel_hook(progress: ProgressFn | None, stage: str, message: str):
     return hook
 
 
+def stream_date_from_info(info: dict[str, Any] | None) -> str | None:
+    payload = info or {}
+    for key in ("release_timestamp", "timestamp"):
+        value = payload.get(key)
+        if value in (None, ""):
+            continue
+        try:
+            return datetime.fromtimestamp(float(value)).strftime("%Y-%m-%d")
+        except (OSError, OverflowError, TypeError, ValueError):
+            continue
+    for key in ("release_date", "upload_date"):
+        raw = str(payload.get(key) or "")
+        if len(raw) == 8 and raw.isdigit():
+            return f"{raw[:4]}-{raw[4:6]}-{raw[6:8]}"
+    return None
+
+
 def fetch_metadata(video_id: str) -> dict[str, Any]:
     from yt_dlp import YoutubeDL
 
@@ -370,6 +388,7 @@ def fetch_metadata(video_id: str) -> dict[str, Any]:
         "title": info.get("title") or video_id,
         "duration": float(info.get("duration") or 0) or None,
         "live_status": live_status,
+        "streamed_at": stream_date_from_info(info),
     }
 
 
@@ -489,10 +508,12 @@ def fetch_from_youtube(
     work_dir.mkdir(parents=True, exist_ok=True)
     title = video_id
     duration = None
+    streamed_at = None
     try:
         meta = fetch_metadata(video_id)
         title = meta["title"]
         duration = meta["duration"]
+        streamed_at = meta.get("streamed_at")
         live_status = meta.get("live_status")
         if live_status == "is_live":
             raise RuntimeError("配信中の動画です。終了したアーカイブのURLを指定してください")
@@ -506,6 +527,7 @@ def fetch_from_youtube(
     return {
         "title": title,
         "duration": duration,
+        "streamed_at": streamed_at,
         "audio": audio,
         "chat": chat,
         "comments": comments,
@@ -520,10 +542,12 @@ def fetch_from_twitch(
     work_dir.mkdir(parents=True, exist_ok=True)
     title = twitch_vod_id(video_id)
     duration = None
+    streamed_at = None
     try:
         meta = fetch_metadata(video_id)
         title = meta["title"]
         duration = meta["duration"]
+        streamed_at = meta.get("streamed_at")
         live_status = meta.get("live_status")
         if live_status == "is_live":
             raise RuntimeError("配信中の動画です。終了したアーカイブのURLを指定してください")
@@ -537,6 +561,7 @@ def fetch_from_twitch(
     return {
         "title": title,
         "duration": duration,
+        "streamed_at": streamed_at,
         "audio": audio,
         "chat": chat,
         "comments": comments,
