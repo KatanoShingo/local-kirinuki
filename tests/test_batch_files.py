@@ -17,9 +17,9 @@ def test_start_bat_is_shift_jis_and_waits_before_closing():
     text = _read_bat("start.bat")
     assert "chcp 932" in text
     assert "pause" in text
-    assert "LISTENING" in text
+    assert "app.main" in text
     assert "先に setup.bat を実行してください。" in text
-    assert "すでに起動しています。" in text
+    assert "http://127.0.0.1:8765" not in text
 
 
 def test_setup_bat_is_shift_jis_and_installs_missing_tools():

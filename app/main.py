@@ -3,11 +3,11 @@ from __future__ import annotations
 import shutil
 from pathlib import Path
 
-from fastapi import FastAPI, File, Form, HTTPException, Query, UploadFile
+from fastapi import FastAPI, File, Form, HTTPException, Query, Request, UploadFile
 from fastapi.responses import FileResponse
 from fastapi.staticfiles import StaticFiles
 
-from app.config import HOST, PORT, data_dir, db_path, work_dir
+from app.config import HOST, ROOT, data_dir, db_path, work_dir
 from app.estimate import estimate_analysis_seconds, format_eta
 from app.hardware import detect_runtime
 from app.highlights import (
@@ -20,6 +20,7 @@ from app.highlights import (
     split_queries,
 )
 from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job, start_retry_job
+from app.listen import APP_ID
 from app.mcp_config import mcp_client_config
 from app.sources import (
     describe_fetch_error,
@@ -57,8 +58,14 @@ def create_app(store: Storage | None = None) -> FastAPI:
         return FileResponse(STATIC_DIR / "favicon.ico")
 
     @app.get("/api/health")
-    def health():
-        return {"ok": True, "host": HOST, "port": PORT}
+    def health(request: Request):
+        return {
+            "ok": True,
+            "app": APP_ID,
+            "root": str(ROOT),
+            "host": request.url.hostname or HOST,
+            "port": request.url.port,
+        }
 
     @app.get("/api/mcp-config")
     def mcp_config():
@@ -314,10 +321,47 @@ app = create_app()
 
 
 def main() -> None:
+    import threading
+    import time
+    import webbrowser
+
     import uvicorn
 
+    from app.config import PORT
+    from app.listen import find_running_url, listen_url, pick_listen_port
+
     data_dir()
-    uvicorn.run("app.main:app", host=HOST, port=PORT, reload=False)
+    running = find_running_url()
+    if running:
+        print("すでに起動しています。ブラウザを開きます。")
+        print(running)
+        webbrowser.open(running)
+        return
+
+    port, already_running = pick_listen_port()
+    url = listen_url(port)
+    if already_running:
+        print("すでに起動しています。ブラウザを開きます。")
+        print(url)
+        webbrowser.open(url)
+        return
+    if port != PORT:
+        print(f"{PORT}番は別のアプリが使っているので、{url} で起動します。")
+    else:
+        print(f"{url} で起動します。")
+
+    def open_when_ready() -> None:
+        deadline = time.time() + 20
+        while time.time() < deadline:
+            if find_running_url(start_port=port, span=1):
+                webbrowser.open(url)
+                return
+            time.sleep(0.2)
+        webbrowser.open(url)
+
+    threading.Thread(target=open_when_ready, daemon=True).start()
+    uvicorn.run("app.main:app", host=HOST, port=port, reload=False)
+    print("サーバーを終了しました。")
 
 
 if __name__ == "__main__":
