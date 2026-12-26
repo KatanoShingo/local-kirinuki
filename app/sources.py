@@ -10,6 +10,14 @@ from urllib.parse import parse_qs, urlparse
 
 from app.errors import AnalysisCancelled
 from app.timeutil import extract_comment_timestamps
+from app.twitch import (
+    extract_twitch_vod_id,
+    fetch_twitch_chat,
+    is_twitch_storage_id,
+    twitch_storage_id,
+    twitch_vod_id,
+    twitch_watch_url,
+)
 
 VIDEO_ID_RE = re.compile(r"^[A-Za-z0-9_-]{11}$")
 YOUTUBE_HOSTS = {
@@ -74,6 +82,57 @@ def youtube_watch_url(video_id: str, start_seconds: float | None = None) -> str:
     if start_seconds is None:
         return url
     return f"{url}&t={max(0, int(start_seconds))}s"
+
+
+def normalize_platform(platform: str | None) -> str:
+    value = (platform or "youtube").strip().lower()
+    if value not in {"youtube", "twitch"}:
+        raise ValueError("サービスは YouTube か Twitch を選んでください")
+    return value
+
+
+def detect_platform_from_url(url: str) -> str | None:
+    raw = (url or "").strip()
+    parsed = urlparse(raw)
+    host = (parsed.hostname or "").lower()
+    if host in YOUTUBE_HOSTS:
+        return "youtube"
+    if host.endswith("twitch.tv"):
+        return "twitch"
+    return None
+
+
+def resolve_target(url: str, platform: str | None = None) -> dict[str, str]:
+    chosen = normalize_platform(platform)
+    detected = detect_platform_from_url(url)
+    if detected and detected != chosen:
+        raise ValueError("選択したサービスとURLが一致しません")
+    if chosen == "twitch":
+        vod_id = extract_twitch_vod_id(url)
+        return {
+            "platform": "twitch",
+            "video_id": twitch_storage_id(vod_id),
+            "native_id": vod_id,
+            "url": twitch_watch_url(vod_id),
+        }
+    video_id = extract_video_id(url)
+    return {
+        "platform": "youtube",
+        "video_id": video_id,
+        "native_id": video_id,
+        "url": youtube_watch_url(video_id),
+    }
+
+
+def analysis_watch_url(
+    video_id: str,
+    start_seconds: float | None = None,
+    platform: str | None = None,
+) -> str:
+    chosen = platform or ("twitch" if is_twitch_storage_id(video_id) else "youtube")
+    if chosen == "twitch":
+        return twitch_watch_url(twitch_vod_id(video_id), start_seconds)
+    return youtube_watch_url(video_id, start_seconds)
 
 
 def _runs_text(message: Any) -> str:
@@ -299,15 +358,18 @@ def _cancel_hook(progress: ProgressFn | None, stage: str, message: str):
 def fetch_metadata(video_id: str) -> dict[str, Any]:
     from yt_dlp import YoutubeDL
 
-    url = youtube_watch_url(video_id)
+    url = analysis_watch_url(video_id)
     opts = _ydl_base(Path("."))
     opts["skip_download"] = True
     with YoutubeDL(opts) as ydl:
         info = ydl.extract_info(url, download=False)
+    live_status = info.get("live_status")
+    if info.get("is_live") is True:
+        live_status = "is_live"
     return {
         "title": info.get("title") or video_id,
         "duration": float(info.get("duration") or 0) or None,
-        "live_status": info.get("live_status"),
+        "live_status": live_status,
     }
 
 
@@ -326,7 +388,7 @@ def fetch_audio(video_id: str, work_dir: Path, progress: ProgressFn | None = Non
     )
     try:
         with YoutubeDL(opts) as ydl:
-            ydl.download([youtube_watch_url(video_id)])
+            ydl.download([analysis_watch_url(video_id)])
     except AnalysisCancelled:
         raise
     except Exception as exc:  # noqa: BLE001
@@ -338,6 +400,8 @@ def fetch_audio(video_id: str, work_dir: Path, progress: ProgressFn | None = Non
 
 
 def fetch_chat(video_id: str, work_dir: Path, progress: ProgressFn | None = None) -> SourceResult:
+    if is_twitch_storage_id(video_id):
+        return fetch_twitch_chat(video_id, work_dir, progress)
     from yt_dlp import YoutubeDL
 
     _notify(progress, "chat", "チャットリプレイを取得しています")
@@ -376,6 +440,8 @@ def fetch_comments(
     duration: float | None = None,
     progress: ProgressFn | None = None,
 ) -> SourceResult:
+    if is_twitch_storage_id(video_id):
+        return SourceResult(status="skipped", detail="Twitchではコメント欄を使いません")
     from yt_dlp import YoutubeDL
 
     _notify(progress, "comments", "通常コメントを取得しています")
@@ -437,6 +503,37 @@ def fetch_from_youtube(
     audio = fetch_audio(video_id, work_dir / "audio", progress)
     chat = fetch_chat(video_id, work_dir / "chat", progress)
     comments = fetch_comments(video_id, work_dir / "comments", duration, progress)
+    return {
+        "title": title,
+        "duration": duration,
+        "audio": audio,
+        "chat": chat,
+        "comments": comments,
+    }
+
+
+def fetch_from_twitch(
+    video_id: str,
+    work_dir: Path,
+    progress: ProgressFn | None = None,
+) -> dict[str, Any]:
+    work_dir.mkdir(parents=True, exist_ok=True)
+    title = twitch_vod_id(video_id)
+    duration = None
+    try:
+        meta = fetch_metadata(video_id)
+        title = meta["title"]
+        duration = meta["duration"]
+        live_status = meta.get("live_status")
+        if live_status == "is_live":
+            raise RuntimeError("配信中の動画です。終了したアーカイブのURLを指定してください")
+    except AnalysisCancelled:
+        raise
+    except Exception as exc:  # noqa: BLE001
+        _notify(progress, "meta", f"動画情報の取得に失敗しました: {exc}")
+    audio = fetch_audio(video_id, work_dir / "audio", progress)
+    chat = fetch_chat(video_id, work_dir / "chat", progress)
+    comments = SourceResult(status="skipped", detail="Twitchではコメント欄を使いません")
     return {
         "title": title,
         "duration": duration,

@@ -23,7 +23,7 @@ from app.highlights import (
     search_transcript,
     split_queries,
 )
-from app.sources import youtube_watch_url
+from app.sources import analysis_watch_url
 from app.storage import Storage
 from app.timeutil import format_timestamp
 
@@ -79,6 +79,7 @@ def list_analyses() -> dict[str, Any]:
         "analyses": [
             {
                 "video_id": row["video_id"],
+                "platform": row.get("platform") or "youtube",
                 "title": row["title"],
                 "duration": row["duration"],
                 "duration_label": format_timestamp(float(row["duration"] or 0)),
@@ -126,7 +127,11 @@ def search(
                 **_stamp(start),
                 "text": hit["text"],
                 "queries": hit["queries"],
-                "watch_url": youtube_watch_url(video_id, max(0.0, start - SEARCH_LEAD_SEC) if start is not None else None),
+                "watch_url": analysis_watch_url(
+                    video_id,
+                    max(0.0, start - SEARCH_LEAD_SEC) if start is not None else None,
+                    platform=payload.get("platform"),
+                ),
             }
         )
     return {"hits": results, "total": len(hits), "truncated": len(hits) > MAX_HITS, "note": note}
@@ -144,7 +149,7 @@ def get_highlights(video_id: str) -> dict[str, Any]:
                 "peak": item.get("peak"),
                 **_stamp(item.get("start")),
                 "reasons": item.get("reasons") or [],
-                "watch_url": youtube_watch_url(video_id, item.get("start")),
+                "watch_url": analysis_watch_url(video_id, item.get("start"), platform=payload.get("platform")),
             }
             for item in highlights
         ]
@@ -153,10 +158,10 @@ def get_highlights(video_id: str) -> dict[str, Any]:
 
 @mcp.tool(annotations=READ_ONLY)
 def get_watch_url(video_id: str, seconds: float) -> dict[str, Any]:
-    """指定した秒数の15秒前から開くYouTubeのリンクを返す。"""
-    _analysis(video_id)
+    """指定した秒数の15秒前から開く視聴リンクを返す。"""
+    payload = _analysis(video_id)
     start = max(0.0, float(seconds) - WATCH_LEAD_SEC)
-    return {"watch_url": youtube_watch_url(video_id, start), **_stamp(start)}
+    return {"watch_url": analysis_watch_url(video_id, start, platform=payload.get("platform")), **_stamp(start)}
 
 
 @mcp.tool(annotations=READ_ONLY)

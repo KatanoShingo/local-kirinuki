@@ -16,6 +16,9 @@ def test_index_is_served(tmp_data):
     assert "抜きどころ" not in response.text
     assert "Whisper" in response.text
     assert 'rel="icon" href="/favicon.ico"' in response.text
+    assert 'id="platform"' in response.text
+    assert 'value="youtube" selected' in response.text
+    assert ">Twitch</option>" in response.text
 
 
 def test_favicon_is_served(tmp_data):
@@ -63,6 +66,16 @@ def test_estimate_returns_eta_for_url(tmp_data, monkeypatch):
     assert payload["eta_seconds"] > 0
     assert payload["eta_label"].startswith("約")
     assert payload["model"] == "small"
+
+
+def test_analyze_rejects_url_that_does_not_match_platform(tmp_data):
+    client = TestClient(create_app(Storage(tmp_data / "kirinuki.db")))
+    response = client.post(
+        "/api/analyze",
+        data={"url": "https://www.twitch.tv/videos/1234567890", "platform": "youtube"},
+    )
+    assert response.status_code == 400
+    assert "一致しません" in response.json()["detail"]
 
 
 def test_search_saved_analysis_without_reanalyze(tmp_data):
@@ -168,7 +181,7 @@ def test_second_analyze_while_running_keeps_active_job(tmp_data, monkeypatch):
     started = threading.Event()
     release = threading.Event()
 
-    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None):
+    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None, platform=None):
         if progress:
             progress("transcribe", "文字起こし 6/67")
         started.set()
@@ -270,7 +283,7 @@ def test_cancel_running_job(tmp_data, monkeypatch):
     reset_jobs()
     started = threading.Event()
 
-    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None):
+    def slow_run(url, store, work_root, uploads=None, progress=None, model_name=None, should_cancel=None, device=None, platform=None):
         if progress:
             progress("transcribe", "文字起こし 6/67")
         started.set()

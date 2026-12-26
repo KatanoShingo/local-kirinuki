@@ -27,6 +27,13 @@
         <h2>新しく解析</h2>
         <form id="analyze-form">
           <label>
+            <span>サービス</span>
+            <select id="platform" name="platform">
+              <option value="youtube" selected>YouTube</option>
+              <option value="twitch">Twitch</option>
+            </select>
+          </label>
+          <label>
             <span>アーカイブURL</span>
             <input id="url" name="url" type="url" placeholder="https://www.youtube.com/watch?v=..." required />
           </label>
@@ -46,7 +53,7 @@
             <summary>手元のファイルを使う</summary>
             <label><span>音声ファイル</span><input id="audio" name="audio" type="file" accept="audio/*,video/*" /></label>
             <label><span>チャットJSON</span><input id="chat" name="chat" type="file" accept=".json,.jsonl" /></label>
-            <label><span>コメントJSON</span><input id="comments" name="comments" type="file" accept=".json" /></label>
+            <label id="comments-field"><span>コメントJSON</span><input id="comments" name="comments" type="file" accept=".json" /></label>
           </details>
           <div class="row analyze-actions">
             <button type="submit" id="analyze-btn" class="primary">解析する</button>
@@ -82,7 +89,7 @@
             <span class="legend-count">チャット数</span>
             <span class="legend-react">反応（草・w・わろたなど）</span>
             <span class="legend-mark">見どころ候補</span>
-            <span class="legend-super">スーパーチャット</span>
+            <span class="legend-super" id="legend-paid">スーパーチャット</span>
           </div>
         </div>
         <div id="interval" class="interval" role="group" aria-label="グラフの間隔">
@@ -100,7 +107,7 @@
         <div id="chat-chart" class="chart"></div>
 
         <div class="tabs-head">
-          <h3>スーパーチャット</h3>
+          <h3 id="paid-heading">スーパーチャット</h3>
           <span id="superchat-count" class="meta"></span>
         </div>
         <div id="superchats" class="super-list"></div>
@@ -119,7 +126,7 @@
           <select id="search-scope">
             <option value="all">すべて</option>
             <option value="transcript">文字起こし</option>
-            <option value="comments">コメント欄</option>
+            <option value="comments" id="search-scope-comments">コメント欄</option>
             <option value="chat">チャット</option>
           </select>
           <button type="submit" class="primary">検索</button>

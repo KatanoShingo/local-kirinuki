@@ -12,6 +12,11 @@ const cancelBtn = document.getElementById("cancel-btn");
 const cancelDialog = document.getElementById("cancel-dialog");
 const DEVICE_KEY = "whisperDevice";
 const deviceSelect = document.getElementById("device");
+const platformSelect = document.getElementById("platform");
+const PLATFORM_PLACEHOLDERS = {
+  youtube: "https://www.youtube.com/watch?v=...",
+  twitch: "https://www.twitch.tv/videos/...",
+};
 const deviceLabels = { cuda: "GPU", cpu: "CPU" };
 const modelLabels = {
   tiny: "tiny（速い・粗い）",
@@ -80,12 +85,39 @@ function statusLabel(entry) {
   if (!entry) return "不明";
   if (entry.status === "ok") return entry.detail || "取得できました";
   if (entry.status === "failed") return entry.detail || "取得できませんでした";
+  if (entry.status === "skipped") return entry.detail || "対象外です";
   return entry.detail || entry.status;
 }
 
-function watchUrl(videoId, start) {
+function analysisPlatform(data) {
+  if (data && data.platform) return data.platform;
+  if (data && String(data.video_id || "").startsWith("twitch-")) return "twitch";
+  if (currentAnalysis && currentAnalysis.platform) return currentAnalysis.platform;
+  return "youtube";
+}
+
+function twitchOffset(seconds) {
+  const total = Math.max(0, Math.floor(seconds || 0));
+  const hours = Math.floor(total / 3600);
+  const minutes = Math.floor((total % 3600) / 60);
+  const secs = total % 60;
+  return `${hours ? `${hours}h` : ""}${minutes ? `${minutes}m` : ""}${secs}s`;
+}
+
+function watchUrl(videoId, start, platform) {
   const t = Math.max(0, Math.floor(start || 0));
+  const chosen = platform || analysisPlatform({ video_id: videoId, platform: (currentAnalysis || {}).platform });
+  if (chosen === "twitch") {
+    const vodId = String(videoId || "").replace(/^twitch-/, "");
+    return `https://www.twitch.tv/videos/${vodId}?t=${twitchOffset(t)}`;
+  }
   return `https://www.youtube.com/watch?v=${videoId}&t=${t}s`;
+}
+
+function applyPlatformForm() {
+  const platform = platformSelect.value || "youtube";
+  document.getElementById("url").placeholder = PLATFORM_PLACEHOLDERS[platform];
+  document.getElementById("comments-field").hidden = platform === "twitch";
 }
 
 async function loadHistory() {
@@ -98,7 +130,7 @@ async function loadHistory() {
     <div class="history-item">
       <div>
         <strong>${escapeHtml(item.title || item.video_id)}</strong>
-        <div class="meta">${escapeHtml(item.video_id)}</div>
+        <div class="meta">${escapeHtml(item.platform === "twitch" ? "Twitch" : "YouTube")} / ${escapeHtml(item.video_id)}</div>
       </div>
       <div class="row">
         <button type="button" class="small" data-open="${item.video_id}">開く</button>
@@ -112,14 +144,26 @@ function renderResult(data) {
   currentVideoId = data.video_id;
   resultPanel.hidden = false;
   document.getElementById("result-title").textContent = data.title || data.video_id;
+  const platform = analysisPlatform(data);
   document.getElementById("result-meta").textContent = [
+    platform === "twitch" ? "Twitch" : "YouTube",
     data.video_id,
     data.model_info ? `文字起こし: ${data.model_info}` : "文字起こしなし",
   ].join(" / ");
-  document.getElementById("open-video").href = data.watch_url || watchUrl(data.video_id, 0);
+  const openVideo = document.getElementById("open-video");
+  openVideo.href = data.watch_url || watchUrl(data.video_id, 0, platform);
+  openVideo.textContent = platform === "twitch" ? "Twitchで開く" : "YouTubeで開く";
+  document.getElementById("paid-heading").textContent = platform === "twitch" ? "ビッツ" : "スーパーチャット";
+  document.getElementById("legend-paid").textContent = platform === "twitch" ? "ビッツ" : "スーパーチャット";
+  document.getElementById("search-scope-comments").hidden = platform === "twitch";
+  if (platform === "twitch" && document.getElementById("search-scope").value === "comments") {
+    document.getElementById("search-scope").value = "all";
+  }
 
   const labels = { audio: "音声", chat: "チャット", comments: "通常コメント", transcript: "文字起こし" };
-  document.getElementById("source-status").innerHTML = Object.entries(labels).map(([key, label]) => {
+  document.getElementById("source-status").innerHTML = Object.entries(labels).filter(([key]) => {
+    return !(platform === "twitch" && key === "comments");
+  }).map(([key, label]) => {
     const entry = (data.source_status || {})[key] || {};
     const retry = entry.status === "failed"
       ? `<button type="button" class="small" data-retry="${key}">再取得</button>`
@@ -262,19 +306,20 @@ function renderSuperchats(data) {
   const list = document.getElementById("superchats");
   const countEl = document.getElementById("superchat-count");
   const items = data.superchats || [];
+  const paidLabel = analysisPlatform(data) === "twitch" ? "ビッツ" : "スーパーチャット";
   if (!data.superchat_checked) {
     countEl.textContent = "";
     const failure = superchatFailures.get(data.video_id);
     if (failure) {
       showSuperchatFailure(data.video_id, failure);
     } else {
-      list.innerHTML = `<p class="hint">スーパーチャットの情報を確認しています…</p>`;
+      list.innerHTML = `<p class="hint">${paidLabel}の情報を確認しています…</p>`;
     }
     return;
   }
   countEl.textContent = items.length ? `${items.length} 件` : "";
   if (!items.length) {
-    list.innerHTML = `<p class="hint">このアーカイブにスーパーチャットはありません。</p>`;
+    list.innerHTML = `<p class="hint">このアーカイブに${paidLabel}はありません。</p>`;
     return;
   }
   list.innerHTML = items.map((item) => `
@@ -312,6 +357,13 @@ function superchatTier(amount) {
   let tiers = null;
   if (/[¥￥円]|JPY/i.test(text)) tiers = SUPERCHAT_TIERS_JPY;
   else if (/\$|US/.test(text)) tiers = SUPERCHAT_TIERS_USD;
+  else if (/bits?/i.test(text)) {
+    if (value >= 10000) return "sc-red";
+    if (value >= 5000) return "sc-magenta";
+    if (value >= 1000) return "sc-orange";
+    if (value >= 100) return "sc-yellow";
+    return "sc-blue";
+  }
   if (!tiers) return "sc-unknown";
   return tiers.find(([min]) => value >= min)[1];
 }
@@ -333,11 +385,12 @@ async function refreshSuperchats(videoId) {
   const list = document.getElementById("superchats");
   superchatAttempted.add(videoId);
   superchatFailures.delete(videoId);
-  list.innerHTML = `<p class="hint">スーパーチャットの情報を確認しています…</p>`;
+  const paidLabel = analysisPlatform(currentAnalysis) === "twitch" ? "ビッツ" : "スーパーチャット";
+  list.innerHTML = `<p class="hint">${paidLabel}の情報を確認しています…</p>`;
   const response = await fetch(`/api/analyses/${videoId}/chat/refresh`, { method: "POST" });
   if (!response.ok) {
     const payload = await response.json().catch(() => ({}));
-    superchatFailures.set(videoId, payload.detail || "スーパーチャットを確認できませんでした");
+    superchatFailures.set(videoId, payload.detail || `${paidLabel}を確認できませんでした`);
     if (currentVideoId === videoId) showSuperchatFailure(videoId, superchatFailures.get(videoId));
     return;
   }
@@ -508,7 +561,7 @@ function renderChatChart(data) {
       <line class="cursor" y1="${pad.t}" y2="${base}" hidden />
     </svg>
     <div class="chart-tip" hidden></div>
-    <p class="chart-note">${formatInterval(binSec)}ごとの件数です。グラフをクリックすると、その少し前からYouTubeで再生します。</p>
+    <p class="chart-note">${formatInterval(binSec)}ごとの件数です。グラフをクリックすると、その少し前から${analysisPlatform(data) === "twitch" ? "Twitch" : "YouTube"}で再生します。</p>
   `;
 
   const svg = el.querySelector("svg");
@@ -583,7 +636,7 @@ function cardHtml(videoId, item, ranked) {
       <div class="hit-body">
         ${reasons ? `<div class="reasons">${reasons}</div>` : ""}
         ${text ? `<div class="quote${isComment ? " comment" : ""}">${text}</div>` : ""}
-        <div class="hit-actions"><a class="button small" href="${url}" target="_blank" rel="noreferrer">YouTubeで確認</a></div>
+        <div class="hit-actions"><a class="button small" href="${url}" target="_blank" rel="noreferrer">${analysisPlatform(currentAnalysis) === "twitch" ? "Twitch" : "YouTube"}で確認</a></div>
       </div>
     </article>
   `;
@@ -652,7 +705,9 @@ form.addEventListener("submit", async (event) => {
   body.append("url", document.getElementById("url").value.trim());
   body.append("model", document.getElementById("model").value);
   body.append("device", deviceSelect.value);
-  for (const key of ["audio", "chat", "comments"]) {
+  body.append("platform", platformSelect.value || "youtube");
+  const uploadKeys = platformSelect.value === "twitch" ? ["audio", "chat"] : ["audio", "chat", "comments"];
+  for (const key of uploadKeys) {
     const file = document.getElementById(key).files[0];
     if (file) body.append(key, file);
   }
@@ -678,7 +733,8 @@ document.getElementById("search-form").addEventListener("submit", async (event) 
   const q = document.getElementById("query").value.trim();
   const scope = document.getElementById("search-scope").value;
   const note = document.getElementById("comment-search-note");
-  if ((scope === "comments" || scope === "all") && currentVideoId) {
+  const twitchResult = analysisPlatform(currentAnalysis) === "twitch";
+  if (!twitchResult && (scope === "comments" || scope === "all") && currentVideoId) {
     const current = await fetch(`/api/analyses/${currentVideoId}`).then((res) => res.json());
     if (!current.comment_texts || !current.comment_texts.length) {
       note.hidden = false;
@@ -772,7 +828,8 @@ async function refreshEstimate() {
     return;
   }
   etaEl.textContent = "予測時間を計算しています";
-  const response = await fetch(`/api/estimate?url=${encodeURIComponent(url)}&model=${encodeURIComponent(model)}&device=${deviceSelect.value}`);
+  const platform = platformSelect.value || "youtube";
+  const response = await fetch(`/api/estimate?url=${encodeURIComponent(url)}&model=${encodeURIComponent(model)}&device=${deviceSelect.value}&platform=${encodeURIComponent(platform)}`);
   const payload = await response.json();
   if (!response.ok) {
     etaEl.textContent = payload.detail || "予測できませんでした";
@@ -792,6 +849,11 @@ function scheduleEstimate() {
 }
 
 document.getElementById("url").addEventListener("input", scheduleEstimate);
+platformSelect.addEventListener("change", () => {
+  applyPlatformForm();
+  scheduleEstimate();
+});
+applyPlatformForm();
 document.getElementById("model").addEventListener("change", scheduleEstimate);
 deviceSelect.addEventListener("change", () => {
   localStorage.setItem(DEVICE_KEY, deviceSelect.value);

@@ -68,6 +68,47 @@ def test_audio_only_enables_keyword_search(tmp_data, monkeypatch):
     assert hits[0]["start"] == 5.0
     assert result["source_status"]["comments"]["status"] == "ok"
     assert result["comments"] == []
+    assert result["platform"] == "youtube"
+
+
+def test_twitch_analysis_skips_comments_and_saves_platform(tmp_data, monkeypatch):
+    store = Storage(tmp_data / "kirinuki.db")
+
+    def fake_fetch(video_id, work_dir, progress):
+        audio_path = work_dir / "audio.wav"
+        audio_path.write_bytes(b"fake")
+        return {
+            "title": "Twitch配信",
+            "duration": 40.0,
+            "audio": SourceResult(status="ok", path=str(audio_path)),
+            "chat": SourceResult(
+                status="ok",
+                items=[{"t": 10.0 + i * 0.2, "text": "草"} for i in range(16)]
+                + [{"t": 20.0, "text": "Cheer100 応援", "kind": "superchat", "amount": "100 bits"}],
+            ),
+            "comments": SourceResult(status="skipped", detail="Twitchではコメント欄を使いません"),
+        }
+
+    def fake_transcribe(audio_path, duration, progress, model_info_out, model_name=None, should_cancel=None, device=None):
+        model_info_out["model"] = model_name or "fake"
+        return [{"start": 8.0, "end": 12.0, "text": "盛り上がってきた"}]
+
+    monkeypatch.setattr("app.jobs.fetch_from_twitch", fake_fetch)
+    monkeypatch.setattr("app.jobs.transcribe_audio", fake_transcribe)
+    result = run_analysis(
+        url="https://www.twitch.tv/videos/1234567890",
+        store=store,
+        work_root=tmp_data / "work",
+        platform="twitch",
+    )
+    saved = store.get_analysis("twitch-1234567890")
+    assert result["platform"] == "twitch"
+    assert result["video_id"] == "twitch-1234567890"
+    assert result["url"] == "https://www.twitch.tv/videos/1234567890"
+    assert result["source_status"]["comments"]["status"] == "skipped"
+    assert result["comments"] == []
+    assert saved["platform"] == "twitch"
+    assert saved["chat"][-1]["amount"] == "100 bits"
 
 
 def test_cancel_during_transcribe_does_not_save(tmp_data, monkeypatch):

@@ -23,13 +23,13 @@ from app.jobs import cancel_job, get_active_job, get_job, start_analysis_job, st
 from app.listen import APP_ID
 from app.mcp_config import mcp_client_config
 from app.sources import (
+    analysis_watch_url,
     describe_fetch_error,
-    extract_video_id,
     fetch_chat,
     fetch_comments,
     fetch_metadata,
     mentions_from_records,
-    youtube_watch_url,
+    resolve_target,
 )
 from app.storage import Storage
 from app.timeutil import format_timestamp
@@ -84,9 +84,10 @@ def create_app(store: Storage | None = None) -> FastAPI:
         }
 
     @app.get("/api/estimate")
-    def estimate(url: str, model: str = "", device: str = ""):
+    def estimate(url: str, model: str = "", device: str = "", platform: str = "youtube"):
         try:
-            video_id = extract_video_id(url)
+            target = resolve_target(url, platform)
+            video_id = target["video_id"]
             model_name = normalize_model_name(model or None)
             device_name = normalize_device(device)
         except ValueError as exc:
@@ -101,6 +102,7 @@ def create_app(store: Storage | None = None) -> FastAPI:
         eta_seconds = estimate_analysis_seconds(duration, model_name, device_name)
         return {
             "video_id": video_id,
+            "platform": target["platform"],
             "title": meta.get("title") or video_id,
             "duration": duration,
             "model": model_name,
@@ -118,7 +120,7 @@ def create_app(store: Storage | None = None) -> FastAPI:
         payload = storage.get_analysis(video_id)
         if not payload:
             raise HTTPException(status_code=404, detail="解析結果がありません")
-        payload["watch_url"] = youtube_watch_url(video_id)
+        payload["watch_url"] = analysis_watch_url(video_id, platform=payload.get("platform"))
         chat = payload.get("chat") or []
         transcript = payload.get("transcript") or []
         duration = payload.get("duration")
@@ -159,7 +161,11 @@ def create_app(store: Storage | None = None) -> FastAPI:
             hits.extend(search_chat(payload.get("chat") or [], queries))
         for hit in hits:
             start = hit.get("start")
-            hit["watch_url"] = youtube_watch_url(video_id, max(0, start - 8) if start is not None else None)
+            hit["watch_url"] = analysis_watch_url(
+                video_id,
+                max(0, start - 8) if start is not None else None,
+                platform=payload.get("platform"),
+            )
             if start is not None:
                 hit["label"] = format_timestamp(start)
         return {
@@ -191,13 +197,16 @@ def create_app(store: Storage | None = None) -> FastAPI:
         payload["source_status"] = source_status
         storage.save_analysis(payload)
         count = sum(1 for item in items if item.get("kind") == "superchat")
-        return {"ok": True, "count": count, "detail": f"スーパーチャット {count} 件"}
+        label = "ビッツ" if (payload.get("platform") or "youtube") == "twitch" else "スーパーチャット"
+        return {"ok": True, "count": count, "detail": f"{label} {count} 件"}
 
     @app.post("/api/analyses/{video_id}/comments/refresh")
     def refresh_comments(video_id: str):
         payload = storage.get_analysis(video_id)
         if not payload:
             raise HTTPException(status_code=404, detail="解析結果がありません")
+        if (payload.get("platform") or "youtube") == "twitch":
+            raise HTTPException(status_code=400, detail="Twitchではコメント欄を使いません")
         result = fetch_comments(video_id, work_dir() / video_id / "comments", payload.get("duration"))
         if result.status != "ok":
             raise HTTPException(status_code=502, detail=result.detail or "コメントを取得できませんでした")
@@ -254,12 +263,14 @@ def create_app(store: Storage | None = None) -> FastAPI:
         url: str = Form(...),
         model: str = Form("large-v3-turbo"),
         device: str = Form(""),
+        platform: str = Form("youtube"),
         audio: UploadFile | None = File(None),
         chat: UploadFile | None = File(None),
         comments: UploadFile | None = File(None),
     ):
         try:
-            video_id = extract_video_id(url)
+            target = resolve_target(url, platform)
+            video_id = target["video_id"]
             model_name = normalize_model_name(model)
             device_name = normalize_device(device)
         except ValueError as exc:
@@ -279,14 +290,23 @@ def create_app(store: Storage | None = None) -> FastAPI:
             shutil.rmtree(upload_dir, ignore_errors=True)
         upload_dir.mkdir(parents=True, exist_ok=True)
         uploads: dict[str, Path] = {}
-        for key, uploaded in {"audio": audio, "chat": chat, "comments": comments}.items():
+        upload_keys = {"audio": audio, "chat": chat}
+        if target["platform"] != "twitch":
+            upload_keys["comments"] = comments
+        for key, uploaded in upload_keys.items():
             if uploaded is None or not uploaded.filename:
                 continue
             dest = upload_dir / uploaded.filename
             dest.write_bytes(await uploaded.read())
             uploads[key] = dest
         job_id, already_running = start_analysis_job(
-            url, storage, work_dir(), uploads or None, model_name, device=device_name
+            url,
+            storage,
+            work_dir(),
+            uploads or None,
+            model_name,
+            device=device_name,
+            platform=target["platform"],
         )
         return {"job_id": job_id, "video_id": video_id, "already_running": already_running}
 

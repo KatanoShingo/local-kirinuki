@@ -11,16 +11,17 @@ from app.errors import AnalysisCancelled
 from app.highlights import find_highlights
 from app.sources import (
     SourceResult,
-    extract_video_id,
+    analysis_watch_url,
     fetch_audio,
     fetch_chat,
     fetch_comments,
+    fetch_from_twitch,
     fetch_from_youtube,
     load_chat_file,
     load_comment_records,
     mentions_from_records,
     merge_source_results,
-    youtube_watch_url,
+    resolve_target,
 )
 from app.estimate import estimate_analysis_seconds, format_eta, remaining_seconds
 from app.hardware import detect_runtime
@@ -143,9 +144,11 @@ def run_analysis(
     model_name: str | None = None,
     should_cancel=None,
     device: str | None = None,
+    platform: str | None = None,
 ) -> dict[str, Any]:
     model_name = normalize_model_name(model_name)
-    video_id = extract_video_id(url)
+    target = resolve_target(url, platform)
+    video_id = target["video_id"]
     work_dir = Path(work_root) / video_id
     if work_dir.exists():
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -173,6 +176,7 @@ def run_analysis(
             model_name,
             cancelled,
             device,
+            target["platform"],
         )
     except AnalysisCancelled:
         shutil.rmtree(work_dir, ignore_errors=True)
@@ -189,9 +193,15 @@ def _run_analysis_body(
     model_name: str,
     cancelled,
     device: str | None = None,
+    platform: str = "youtube",
 ) -> dict[str, Any]:
-    notify("fetch", "YouTubeからデータを取得しています")
-    fetched_raw = fetch_from_youtube(video_id, work_dir, notify)
+    source_name = "Twitch" if platform == "twitch" else "YouTube"
+    notify("fetch", f"{source_name}からデータを取得しています")
+    fetched_raw = (
+        fetch_from_twitch(video_id, work_dir, notify)
+        if platform == "twitch"
+        else fetch_from_youtube(video_id, work_dir, notify)
+    )
     fetched = {
         "audio": fetched_raw["audio"],
         "chat": fetched_raw["chat"],
@@ -205,7 +215,7 @@ def _run_analysis_body(
     if uploads.get("chat"):
         items = load_chat_file(uploads["chat"])
         uploaded["chat"] = SourceResult(status="ok", items=items, detail=f"手元のチャット {len(items)} 件")
-    if uploads.get("comments"):
+    if platform != "twitch" and uploads.get("comments"):
         records = load_comment_records(uploads["comments"], duration=duration)
         uploaded["comments"] = SourceResult(
             status="ok",
@@ -251,7 +261,8 @@ def _run_analysis_body(
     highlights = find_highlights(chat_items, comment_items, transcript, duration)
     payload = {
         "video_id": video_id,
-        "url": youtube_watch_url(video_id),
+        "platform": platform,
+        "url": analysis_watch_url(video_id, platform=platform),
         "title": fetched_raw.get("title") or video_id,
         "duration": duration,
         "status": "done",
@@ -311,6 +322,8 @@ def retry_source(
     payload = store.get_analysis(video_id)
     if not payload:
         raise ValueError("解析結果がありません")
+    if source == "comments" and (payload.get("platform") or "youtube") == "twitch":
+        raise ValueError("Twitchではコメント欄を使いません")
 
     work_dir = Path(work_root) / video_id / f"retry-{source}"
     if work_dir.exists():
@@ -347,6 +360,8 @@ def retry_source(
                 payload["chat"] = items
                 payload["superchat_checked"] = True
         elif source == "comments":
+            if (payload.get("platform") or "youtube") == "twitch":
+                raise ValueError("Twitchではコメント欄を使いません")
             result = fetch_comments(video_id, work_dir / "comments", duration, notify)
             source_status["comments"] = result.as_status()
             if result.status == "ok":
@@ -508,6 +523,7 @@ def start_analysis_job(
     uploads: dict[str, Path] | None = None,
     model_name: str | None = None,
     device: str | None = None,
+    platform: str | None = None,
 ) -> tuple[str, bool]:
     model_name = normalize_model_name(model_name)
     global _ACTIVE_JOB_ID
@@ -523,6 +539,7 @@ def start_analysis_job(
             "stage": "queued",
             "message": "解析を開始しています",
             "url": url,
+            "platform": platform or "youtube",
             "model": model_name,
             "device": device,
         }
@@ -547,6 +564,7 @@ def start_analysis_job(
                             model_name,
                             should_cancel=lambda: _is_cancelled(job_id),
                             device=device,
+                            platform=platform,
                         )
                         if _is_cancelled(job_id):
                             raise AnalysisCancelled()

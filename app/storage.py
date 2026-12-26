@@ -86,6 +86,8 @@ class Storage:
             analysis_columns = {row["name"] for row in conn.execute("PRAGMA table_info(analyses)")}
             if "superchat_checked" not in analysis_columns:
                 conn.execute("ALTER TABLE analyses ADD COLUMN superchat_checked INTEGER NOT NULL DEFAULT 0")
+            if "platform" not in analysis_columns:
+                conn.execute("ALTER TABLE analyses ADD COLUMN platform TEXT NOT NULL DEFAULT 'youtube'")
 
     def save_analysis(self, payload: dict[str, Any]) -> None:
         video_id = payload["video_id"]
@@ -104,8 +106,8 @@ class Storage:
                 """
                 INSERT OR REPLACE INTO analyses (
                     video_id, url, title, duration, created_at, updated_at,
-                    status, source_status, model_info, highlights, superchat_checked
-                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    status, source_status, model_info, highlights, superchat_checked, platform
+                ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                 """,
                 (
                     video_id,
@@ -119,6 +121,7 @@ class Storage:
                     payload.get("model_info") or "",
                     json.dumps(payload.get("highlights") or [], ensure_ascii=False),
                     1 if payload.get("superchat_checked") else 0,
+                    payload.get("platform") or "youtube",
                 ),
             )
             for idx, segment in enumerate(payload.get("transcript") or []):
@@ -192,6 +195,7 @@ class Storage:
             ]
         return {
             "video_id": row["video_id"],
+            "platform": row["platform"] if "platform" in row.keys() and row["platform"] else "youtube",
             "url": row["url"],
             "title": row["title"],
             "duration": row["duration"],
@@ -211,11 +215,12 @@ class Storage:
     def list_analyses(self) -> list[dict[str, Any]]:
         with self._connect() as conn:
             rows = conn.execute(
-                "SELECT video_id, url, title, duration, updated_at, status, source_status FROM analyses ORDER BY updated_at DESC"
+                "SELECT * FROM analyses ORDER BY updated_at DESC"
             ).fetchall()
         return [
             {
                 "video_id": row["video_id"],
+                "platform": row["platform"] if "platform" in row.keys() and row["platform"] else "youtube",
                 "url": row["url"],
                 "title": row["title"],
                 "duration": row["duration"],

@@ -20,6 +20,7 @@ def test_save_and_reload_analysis(tmp_data):
     )
     loaded = store.get_analysis("dQw4w9wgGcQ")
     assert loaded["title"] == "テスト配信"
+    assert loaded["platform"] == "youtube"
     assert loaded["transcript"][0]["text"] == "こんにちは"
     assert loaded["chat"][0]["text"] == "草"
     assert "author" not in loaded["chat"][0]
