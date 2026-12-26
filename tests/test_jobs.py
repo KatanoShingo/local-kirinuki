@@ -81,6 +81,7 @@ def test_twitch_analysis_skips_comments_and_saves_platform(tmp_data, monkeypatch
             "title": "Twitch配信",
             "duration": 40.0,
             "streamed_at": "2026-12-25",
+            "channel": "けんき",
             "audio": SourceResult(status="ok", path=str(audio_path)),
             "chat": SourceResult(
                 status="ok",
@@ -110,6 +111,7 @@ def test_twitch_analysis_skips_comments_and_saves_platform(tmp_data, monkeypatch
     assert result["comments"] == []
     assert saved["platform"] == "twitch"
     assert saved["streamed_at"] == "2026-12-25"
+    assert saved["channel"] == "けんき"
     assert saved["chat"][-1]["amount"] == "100 bits"
 
 

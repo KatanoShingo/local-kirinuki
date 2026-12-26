@@ -117,17 +117,20 @@ def create_app(store: Storage | None = None) -> FastAPI:
         if storage.readonly:
             return rows
         for row in rows:
-            if row.get("streamed_at"):
+            if row.get("streamed_at") and row.get("channel"):
                 continue
             try:
                 meta = fetch_metadata(row["video_id"])
             except Exception:  # noqa: BLE001
                 continue
             streamed_at = meta.get("streamed_at")
-            if not streamed_at:
-                continue
-            storage.set_streamed_at(row["video_id"], streamed_at)
-            row["streamed_at"] = streamed_at
+            if streamed_at and not row.get("streamed_at"):
+                storage.set_streamed_at(row["video_id"], streamed_at)
+                row["streamed_at"] = streamed_at
+            channel = meta.get("channel")
+            if channel and not row.get("channel"):
+                storage.set_channel(row["video_id"], channel)
+                row["channel"] = channel
         return rows
 
     @app.get("/api/analyses/{video_id}")

@@ -144,6 +144,7 @@ async function loadHistory() {
       <div>
         <strong>${escapeHtml(item.title || item.video_id)}</strong>
         <div class="meta">${escapeHtml(historyMeta(item))}</div>
+        ${item.channel ? `<div class="meta">${escapeHtml(item.channel)}</div>` : ""}
       </div>
       <div class="row">
         <button type="button" class="small" data-open="${item.video_id}">開く</button>
@@ -160,8 +161,9 @@ function renderResult(data) {
   const platform = analysisPlatform(data);
   document.getElementById("result-meta").textContent = [
     platform === "twitch" ? "Twitch" : "YouTube",
+    data.channel,
     data.model_info ? `文字起こし: ${data.model_info}` : "文字起こしなし",
-  ].join(" / ");
+  ].filter(Boolean).join(" / ");
   const openVideo = document.getElementById("open-video");
   openVideo.href = data.watch_url || watchUrl(data.video_id, 0, platform);
   openVideo.textContent = platform === "twitch" ? "Twitchで開く" : "YouTubeで開く";

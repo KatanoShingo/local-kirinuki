@@ -84,6 +84,7 @@ def list_analyses() -> dict[str, Any]:
                 "duration": row["duration"],
                 "duration_label": format_timestamp(float(row["duration"] or 0)),
                 "streamed_at": row.get("streamed_at"),
+                "channel": row.get("channel"),
                 "updated_at": row["updated_at"],
                 "sources": {
                     key: (row["source_status"].get(key) or {}).get("status") == "ok"

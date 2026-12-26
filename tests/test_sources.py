@@ -144,3 +144,11 @@ def test_stream_date_prefers_release_timestamp_then_timestamp_then_upload_date()
     ).strftime("%Y-%m-%d")
     assert stream_date_from_info({"upload_date": "20261225"}) == "2026-12-25"
     assert stream_date_from_info({}) is None
+
+
+def test_channel_name_prefers_channel_then_uploader():
+    from app.sources import channel_name_from_info
+
+    assert channel_name_from_info({"channel": "在レ くるう", "uploader": "別名"}) == "在レ くるう"
+    assert channel_name_from_info({"uploader": "けんき"}) == "けんき"
+    assert channel_name_from_info({}) is None

@@ -373,6 +373,15 @@ def stream_date_from_info(info: dict[str, Any] | None) -> str | None:
     return None
 
 
+def channel_name_from_info(info: dict[str, Any] | None) -> str | None:
+    payload = info or {}
+    for key in ("channel", "uploader"):
+        value = str(payload.get(key) or "").strip()
+        if value:
+            return value
+    return None
+
+
 def fetch_metadata(video_id: str) -> dict[str, Any]:
     from yt_dlp import YoutubeDL
 
@@ -389,6 +398,7 @@ def fetch_metadata(video_id: str) -> dict[str, Any]:
         "duration": float(info.get("duration") or 0) or None,
         "live_status": live_status,
         "streamed_at": stream_date_from_info(info),
+        "channel": channel_name_from_info(info),
     }
 
 
@@ -509,11 +519,13 @@ def fetch_from_youtube(
     title = video_id
     duration = None
     streamed_at = None
+    channel = None
     try:
         meta = fetch_metadata(video_id)
         title = meta["title"]
         duration = meta["duration"]
         streamed_at = meta.get("streamed_at")
+        channel = meta.get("channel")
         live_status = meta.get("live_status")
         if live_status == "is_live":
             raise RuntimeError("配信中の動画です。終了したアーカイブのURLを指定してください")
@@ -528,6 +540,7 @@ def fetch_from_youtube(
         "title": title,
         "duration": duration,
         "streamed_at": streamed_at,
+        "channel": channel,
         "audio": audio,
         "chat": chat,
         "comments": comments,
@@ -543,11 +556,13 @@ def fetch_from_twitch(
     title = twitch_vod_id(video_id)
     duration = None
     streamed_at = None
+    channel = None
     try:
         meta = fetch_metadata(video_id)
         title = meta["title"]
         duration = meta["duration"]
         streamed_at = meta.get("streamed_at")
+        channel = meta.get("channel")
         live_status = meta.get("live_status")
         if live_status == "is_live":
             raise RuntimeError("配信中の動画です。終了したアーカイブのURLを指定してください")
@@ -562,6 +577,7 @@ def fetch_from_twitch(
         "title": title,
         "duration": duration,
         "streamed_at": streamed_at,
+        "channel": channel,
         "audio": audio,
         "chat": chat,
         "comments": comments,

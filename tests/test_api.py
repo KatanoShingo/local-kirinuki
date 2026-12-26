@@ -23,6 +23,7 @@ def test_index_is_served(tmp_data):
     assert "サーバーに接続できません" in script
     assert "notePollFailure" in script
     assert "streamed_at" in script
+    assert "item.channel" in script
     assert "item.video_id].filter(Boolean)" not in script
 
 
@@ -86,7 +87,13 @@ def test_analyze_rejects_url_that_does_not_match_platform(tmp_data):
 def test_search_saved_analysis_without_reanalyze(tmp_data, monkeypatch):
     monkeypatch.setattr(
         "app.main.fetch_metadata",
-        lambda video_id: {"title": "保存済み", "duration": 90, "live_status": "was_live", "streamed_at": None},
+        lambda video_id: {
+            "title": "保存済み",
+            "duration": 90,
+            "live_status": "was_live",
+            "streamed_at": None,
+            "channel": None,
+        },
     )
     store = Storage(tmp_data / "kirinuki.db")
     store.save_analysis(
@@ -114,6 +121,7 @@ def test_search_saved_analysis_without_reanalyze(tmp_data, monkeypatch):
     listed = client.get("/api/analyses").json()
     assert listed[0]["video_id"] == "dQw4w9wgGcQ"
     assert listed[0]["streamed_at"] is None
+    assert listed[0]["channel"] is None
 
 
 def test_search_comment_scope_returns_comment_hits(tmp_data):
@@ -460,9 +468,12 @@ def test_history_backfills_missing_stream_date(tmp_data, monkeypatch):
             "duration": 90,
             "live_status": "was_live",
             "streamed_at": "2026-12-25",
+            "channel": "在レ くるう",
         },
     )
     client = TestClient(create_app(store))
     listed = client.get("/api/analyses").json()
     assert listed[0]["streamed_at"] == "2026-12-25"
+    assert listed[0]["channel"] == "在レ くるう"
     assert store.list_analyses()[0]["streamed_at"] == "2026-12-25"
+    assert store.list_analyses()[0]["channel"] == "在レ くるう"

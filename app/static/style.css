@@ -180,10 +180,11 @@ button[hidden], .button[hidden] { display: none; }
   justify-content: space-between;
   align-items: center;
   gap: 8px;
-  min-height: 60px;
+  min-height: 72px;
   padding: 8px;
   border-radius: 8px;
 }
+.history-item > div:first-child { min-width: 0; }
 .history-item:hover { background: var(--bg); }
 .history-item strong {
   display: -webkit-box;
@@ -194,6 +195,7 @@ button[hidden], .button[hidden] { display: none; }
   font-weight: 600;
 }
 .history-item .meta { font-family: var(--mono); font-size: 11px; }
+.history-item .meta + .meta { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .history-item .row { flex: 0 0 auto; gap: 4px; }
 
 .result-head { display: flex; justify-content: space-between; align-items: flex-start; gap: 16px; }
