@@ -7,6 +7,8 @@ from typing import Any, Callable
 from app.config import model_dir
 from app.cuda_paths import add_cuda_dll_dirs
 from app.errors import AnalysisCancelled
+from app.hardware import detect_runtime
+from app.whisper_cpp import ensure_ggml_model, ensure_vad_model, transcribe_cpp_chunk
 
 ProgressFn = Callable[..., None]
 
@@ -188,8 +190,39 @@ def transcribe_audio(
     total = float(duration or probed or 0)
     chunks = plan_audio_chunks(total if total > 0 else 600.0)
     check_cancel()
-    model, info = _load_model(progress, model_name, device)
-    model_info_out.update(info)
+    runtime = detect_runtime()
+    backend = runtime.get("backend") or "faster-whisper"
+    wanted = normalize_device(device)
+    use_gpu = (wanted or runtime["device"]) == "cuda"
+    if wanted == "cuda" and runtime["device"] != "cuda":
+        raise RuntimeError("WhisperモデルをGPUで読み込めませんでした")
+    if backend == "whisper-cpp":
+        selected = normalize_model_name(model_name)
+        model_info_out.update(
+            {
+                "model": selected,
+                "requested_model": selected,
+                "device": "cuda" if use_gpu else "cpu",
+                "compute_type": "whisper.cpp",
+                "language": "ja",
+            }
+        )
+        if progress:
+            label = DEVICE_LABELS["cuda" if use_gpu else "cpu"]
+            progress("model", f"{selected} を {label} で準備しています")
+        try:
+            ensure_ggml_model(selected)
+            ensure_vad_model()
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            where = "GPU" if use_gpu else "CPU"
+            raise RuntimeError(f"Whisperモデルを{where}で読み込めませんでした: {exc}") from exc
+        model = None
+        info = dict(model_info_out)
+    else:
+        model, info = _load_model(progress, model_name, device)
+        model_info_out.update(info)
     work = path.parent / "chunks"
     work.mkdir(parents=True, exist_ok=True)
     collected: list[tuple[float, list[dict[str, Any]]]] = []
@@ -204,26 +237,46 @@ def transcribe_audio(
         chunk_path = work / f"chunk_{index:04d}.wav"
         _extract_chunk(path, start, end, chunk_path)
         check_cancel()
-        segments, _ = model.transcribe(
-            str(chunk_path),
-            language="ja",
-            task="transcribe",
-            vad_filter=True,
-            beam_size=5,
-        )
-        chunk_segments = []
-        for segment_index, segment in enumerate(segments, start=1):
-            check_cancel()
-            chunk_segments.append(
-                {"start": float(segment.start), "end": float(segment.end), "text": segment.text.strip()}
-            )
-            if progress and segment_index % 4 == 0:
-                processed = start + float(segment.end)
+        if backend == "whisper-cpp":
+            try:
+                chunk_segments = transcribe_cpp_chunk(
+                    chunk_path,
+                    model_name or DEFAULT_CUDA_MODEL,
+                    use_gpu=use_gpu,
+                    should_cancel=should_cancel,
+                )
+            except AnalysisCancelled:
+                raise
+            except Exception as exc:  # noqa: BLE001
+                where = "GPU" if use_gpu else "CPU"
+                raise RuntimeError(f"Whisperモデルを{where}で読み込めませんでした: {exc}") from exc
+            if progress:
                 progress(
                     "transcribe",
-                    f"文字起こし {index}/{len(chunks)}（{segment_index}区間）",
-                    {"processed_audio_sec": processed, "total_audio_sec": total, "duration": total},
+                    f"文字起こし {index}/{len(chunks)}",
+                    {"processed_audio_sec": end, "total_audio_sec": total, "duration": total},
                 )
+        else:
+            segments, _ = model.transcribe(
+                str(chunk_path),
+                language="ja",
+                task="transcribe",
+                vad_filter=True,
+                beam_size=5,
+            )
+            chunk_segments = []
+            for segment_index, segment in enumerate(segments, start=1):
+                check_cancel()
+                chunk_segments.append(
+                    {"start": float(segment.start), "end": float(segment.end), "text": segment.text.strip()}
+                )
+                if progress and segment_index % 4 == 0:
+                    processed = start + float(segment.end)
+                    progress(
+                        "transcribe",
+                        f"文字起こし {index}/{len(chunks)}（{segment_index}区間）",
+                        {"processed_audio_sec": processed, "total_audio_sec": total, "duration": total},
+                    )
         collected.append((start, chunk_segments))
         chunk_path.unlink(missing_ok=True)
     return merge_chunk_segments(collected, overlap_sec=2.0)

@@ -36,6 +36,10 @@ def test_setup_bat_is_shift_jis_and_installs_missing_tools():
     assert "py -3.11 -m venv" not in text
     assert r'".venv\Scripts\python.exe"' in text
     assert "仮想環境を作れませんでした。" in text
+    assert "ラデオン" in text
+    assert "setup_radeon_runtime" in text
+    assert "_cuda_device_count" in text
+    assert "whisper-cli-windows-x64-vulkan.zip" not in text
 
 
 def test_prepare_env_adds_known_paths_and_finds_ffmpeg():

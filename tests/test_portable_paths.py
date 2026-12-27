@@ -1,7 +1,7 @@
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
-SKIP_DIRS = {".git", ".venv", "data", "__pycache__", ".pytest_cache"}
+SKIP_DIRS = {".git", ".venv", "data", "__pycache__", ".pytest_cache", ".superpowers"}
 TEXT_SUFFIXES = {".py", ".js", ".html", ".css", ".md", ".bat", ".txt", ".json", ".toml"}
 
 
