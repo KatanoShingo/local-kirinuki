@@ -3,10 +3,18 @@ setlocal
 chcp 932 >nul
 cd /d "%~dp0"
 call "%~dp0prepare-env.bat"
+call "%~dp0find-python.bat"
 
-py -3.11 -c "import sys" >nul 2>nul
-if errorlevel 1 (
-  echo Python 3.11 が見つからないので入れます。
+if not defined PYTHON_EXE (
+  echo Python 3.11以上が見つからないので入れます。
+  where pymanager >nul 2>nul
+  if not errorlevel 1 (
+    pymanager install -y 3
+    call "%~dp0prepare-env.bat"
+    call "%~dp0find-python.bat"
+  )
+)
+if not defined PYTHON_EXE (
   where winget >nul 2>nul
   if errorlevel 1 (
     echo winget が見つかりません。Microsoft Store のアプリ インストーラーを入れてから、もう一度 setup.bat を実行してください。
@@ -18,9 +26,9 @@ if errorlevel 1 (
     winget install --id Python.Python.3.11 -e --accept-package-agreements --accept-source-agreements --disable-interactivity
   )
   call "%~dp0prepare-env.bat"
-  py -3.11 -c "import sys" >nul 2>nul
-  if errorlevel 1 (
-    echo Python 3.11 を入れられませんでした。
+  call "%~dp0find-python.bat"
+  if not defined PYTHON_EXE (
+    echo Python を入れられませんでした。
     pause
     exit /b 1
   )
@@ -60,12 +68,12 @@ if errorlevel 1 (
 
 :ffmpeg_ready
 if not exist ".venv\Scripts\python.exe" (
-  py -3.11 -m venv .venv
-  if errorlevel 1 (
-    echo 仮想環境を作れませんでした。
-    pause
-    exit /b 1
-  )
+  "%PYTHON_EXE%" -m venv .venv
+)
+if not exist ".venv\Scripts\python.exe" (
+  echo 仮想環境を作れませんでした。
+  pause
+  exit /b 1
 )
 ".venv\Scripts\python.exe" -m pip install -U pip
 ".venv\Scripts\python.exe" -m pip install -r requirements.txt

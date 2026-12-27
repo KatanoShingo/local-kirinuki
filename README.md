@@ -17,14 +17,14 @@
 ## 必要なもの
 
 - Windows
-- Python 3.11（無いときは `setup.bat` が入れます）
+- Python 3.11以上（無いときは `setup.bat` が入れます）
 - FFmpeg（`ffmpeg` / `ffprobe`。無いときは `setup.bat` が入れます）
 - Node.js 22 以上（yt-dlp の YouTube 取得用）
 - できれば NVIDIA GPU。画面に検出したGPUを表示します。Whisperのレベルと、文字起こしに使う装置（GPU / CPU）は画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。CUDA が使えない場合は CPU を使います
 
 ## セットアップ
 
-1. `setup.bat` を実行する。Python 3.11 と FFmpeg が無ければ、ここで入れます
+1. `setup.bat` を実行する。Python 3.11以上と FFmpeg が無ければ、ここで入れます
 2. `start.bat` を実行する。ブラウザが開いたら、サービスを選んでアーカイブ URL を貼って解析する。すでにこのアプリが起動しているときは、新しいサーバーは立てずに同じ画面を開く
 
 初回は依存関係と Whisper モデルの取得に通信が必要です。解析そのものも、YouTube や Twitch から音声・チャット・コメントを取るときに通信します。保存済み結果の閲覧とキーワード検索はオフラインでできます。Twitch では終了した配信アーカイブ（`https://www.twitch.tv/videos/...`）を対象にし、コメント欄は使いません。
