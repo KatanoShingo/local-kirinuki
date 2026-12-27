@@ -124,6 +124,36 @@ def test_transcribe_cpp_chunk_reads_json_and_stops_when_cancelled(tmp_path, monk
     assert segments == [{"start": 0.0, "end": 1.0, "text": "テスト"}]
 
 
+def test_transcribe_cpp_chunk_reads_json_with_truncated_utf8(tmp_path, monkeypatch):
+    wav = tmp_path / "chunk.wav"
+    wav.write_bytes(b"wav")
+    model = tmp_path / "ggml-tiny.bin"
+    vad = tmp_path / "vad.bin"
+    exe = tmp_path / "whisper-cli.exe"
+    monkeypatch.setattr(whisper_cpp, "ensure_ggml_model", lambda name: model)
+    monkeypatch.setattr(whisper_cpp, "ensure_vad_model", lambda: vad)
+    monkeypatch.setattr(whisper_cpp, "whisper_cli_exe", lambda use_gpu: exe)
+
+    class FakeProc:
+        returncode = 0
+
+        def poll(self):
+            # あ (E3 81 82) の途中で切れた UTF-8。whisper.cpp の JSON で起きることがある。
+            (tmp_path / "chunk.json").write_bytes(
+                b'{"transcription":[{"offsets":{"from":0,"to":1000},"text":"\xe3\x81\x82\xe3\x81"}]}'
+            )
+            return 0
+
+        def terminate(self):
+            raise AssertionError("中断していない")
+
+    monkeypatch.setattr(whisper_cpp.subprocess, "Popen", lambda *args, **kwargs: FakeProc())
+    segments = whisper_cpp.transcribe_cpp_chunk(wav, "tiny", use_gpu=True, should_cancel=lambda: False)
+    assert segments[0]["start"] == 0.0
+    assert segments[0]["end"] == 1.0
+    assert segments[0]["text"].startswith("あ")
+
+
 def test_transcribe_cpp_chunk_does_not_rehash_model_on_every_chunk(tmp_path, monkeypatch):
     wav = tmp_path / "chunk.wav"
     wav.write_bytes(b"wav")

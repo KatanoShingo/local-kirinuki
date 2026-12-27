@@ -318,12 +318,34 @@ def merge_source_results(
 BOT_CHECK_MARKERS = ("confirm you're not a bot", "confirm you’re not a bot", "Sign in to confirm")
 
 
+ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;]*m|\[(?:\d{1,2};)*\d{1,2}m")
+AUDIO_FORBIDDEN_CLIENTS = (
+    None,
+    None,
+    ["default", "-visionos"],
+)
+
+
+def _plain_error(text: str) -> str:
+    return ANSI_ESCAPE_RE.sub("", text).strip()
+
+
+def _is_forbidden(exc: Exception) -> bool:
+    text = _plain_error(str(exc))
+    return "HTTP Error 403" in text or "403: Forbidden" in text
+
+
 def describe_fetch_error(label: str, exc: Exception) -> str:
-    text = str(exc)
+    text = _plain_error(str(exc))
     if any(marker in text for marker in BOT_CHECK_MARKERS):
         return (
             f"{label}を取得できませんでした。YouTubeにボットと判定され、一時的にブロックされています。"
             "短時間に何度も取得すると起きます。しばらく（数十分〜数時間）待ってから再試行してください。"
+        )
+    if _is_forbidden(exc):
+        return (
+            f"{label}を取得できませんでした。YouTubeが配信を拒否しました (HTTP 403)。"
+            "少し待ってから再取得してください。"
         )
     return f"{label}を取得できませんでした: {text}"
 
@@ -402,30 +424,53 @@ def fetch_metadata(video_id: str) -> dict[str, Any]:
     }
 
 
+def _audio_files(work_dir: Path) -> list[Path]:
+    return [path for path in work_dir.glob("audio.*") if path.suffix.lower() not in {".json", ".part"}]
+
+
+def _clear_audio_files(work_dir: Path) -> None:
+    for path in work_dir.glob("audio.*"):
+        if path.is_file():
+            path.unlink(missing_ok=True)
+
+
 def fetch_audio(video_id: str, work_dir: Path, progress: ProgressFn | None = None) -> SourceResult:
     from yt_dlp import YoutubeDL
 
     _notify(progress, "audio", "音声を取得しています")
     work_dir.mkdir(parents=True, exist_ok=True)
-    opts = _ydl_base(work_dir)
-    opts.update(
-        {
-            "format": "bestaudio/best",
-            "outtmpl": str(work_dir / "audio.%(ext)s"),
-            "progress_hooks": [_cancel_hook(progress, "audio", "音声を取得しています")],
-        }
+    last_error: Exception | None = None
+    for player_client in AUDIO_FORBIDDEN_CLIENTS:
+        _clear_audio_files(work_dir)
+        opts = _ydl_base(work_dir)
+        opts.update(
+            {
+                "format": "bestaudio/best",
+                "outtmpl": str(work_dir / "audio.%(ext)s"),
+                "progress_hooks": [_cancel_hook(progress, "audio", "音声を取得しています")],
+            }
+        )
+        if player_client:
+            opts["extractor_args"] = {"youtube": {"player_client": player_client}}
+            _notify(progress, "audio", "別の取得方法で音声を取り直しています")
+        try:
+            with YoutubeDL(opts) as ydl:
+                ydl.download([analysis_watch_url(video_id)])
+        except AnalysisCancelled:
+            raise
+        except Exception as exc:  # noqa: BLE001
+            last_error = exc
+            if not _is_forbidden(exc):
+                return SourceResult(status="failed", detail=describe_fetch_error("音声", exc))
+            continue
+        files = _audio_files(work_dir)
+        if not files:
+            return SourceResult(status="failed", detail="音声ファイルが見つかりませんでした")
+        return SourceResult(status="ok", path=str(files[0]), detail="音声を取得しました")
+    return SourceResult(
+        status="failed",
+        detail=describe_fetch_error("音声", last_error or Exception("HTTP Error 403: Forbidden")),
     )
-    try:
-        with YoutubeDL(opts) as ydl:
-            ydl.download([analysis_watch_url(video_id)])
-    except AnalysisCancelled:
-        raise
-    except Exception as exc:  # noqa: BLE001
-        return SourceResult(status="failed", detail=describe_fetch_error("音声", exc))
-    files = [path for path in work_dir.glob("audio.*") if path.suffix.lower() not in {".json", ".part"}]
-    if not files:
-        return SourceResult(status="failed", detail="音声ファイルが見つかりませんでした")
-    return SourceResult(status="ok", path=str(files[0]), detail="音声を取得しました")
 
 
 def fetch_chat(video_id: str, work_dir: Path, progress: ProgressFn | None = None) -> SourceResult:

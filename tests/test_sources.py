@@ -129,6 +129,136 @@ def test_other_fetch_errors_keep_detail():
     assert describe_fetch_error("音声", Exception("boom")) == "音声を取得できませんでした: boom"
 
 
+def test_fetch_error_strips_terminal_color_codes():
+    from app.sources import describe_fetch_error
+
+    message = describe_fetch_error(
+        "音声",
+        Exception("\x1b[0;31mERROR:\x1b[0m unable to download video data: network down"),
+    )
+    assert "\x1b" not in message
+    assert "[0;31m" not in message
+    assert "network down" in message
+
+
+def _audio_out_path(opts) -> Path:
+    return Path(str(opts["outtmpl"]).replace("%(ext)s", "webm"))
+
+
+def test_fetch_audio_retries_after_youtube_403(tmp_path, monkeypatch):
+    from app.sources import fetch_audio
+
+    calls = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+            calls.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            if len(calls) == 1:
+                raise Exception("unable to download video data: HTTP Error 403: Forbidden")
+            _audio_out_path(self.opts).write_bytes(b"audio")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
+    result = fetch_audio("dQw4w9wgGcQ", tmp_path)
+
+    assert result.status == "ok"
+    assert Path(result.path).read_bytes() == b"audio"
+    assert len(calls) == 2
+
+
+def test_fetch_audio_falls_back_when_default_client_keeps_returning_403(tmp_path, monkeypatch):
+    from app.sources import fetch_audio
+
+    calls = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+            calls.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            clients = ((self.opts.get("extractor_args") or {}).get("youtube") or {}).get("player_client")
+            if clients != ["default", "-visionos"]:
+                raise Exception("unable to download video data: HTTP Error 403: Forbidden")
+            _audio_out_path(self.opts).write_bytes(b"fallback")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
+    result = fetch_audio("dQw4w9wgGcQ", tmp_path)
+
+    assert result.status == "ok"
+    assert Path(result.path).read_bytes() == b"fallback"
+    assert ((calls[-1].get("extractor_args") or {}).get("youtube") or {}).get("player_client") == [
+        "default",
+        "-visionos",
+    ]
+
+
+def test_fetch_audio_403_is_explained_in_japanese(tmp_path, monkeypatch):
+    from app.sources import fetch_audio
+
+    class FakeYDL:
+        def __init__(self, opts):
+            self.opts = opts
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            raise Exception("\x1b[0;31mERROR:\x1b[0m unable to download video data: HTTP Error 403: Forbidden")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
+    result = fetch_audio("dQw4w9wgGcQ", tmp_path)
+
+    assert result.status == "failed"
+    assert "403" in result.detail
+    assert "再取得" in result.detail
+    assert "\x1b" not in result.detail
+    assert "[0;31m" not in result.detail
+
+
+def test_fetch_audio_does_not_retry_other_errors(tmp_path, monkeypatch):
+    from app.sources import fetch_audio
+
+    calls = []
+
+    class FakeYDL:
+        def __init__(self, opts):
+            calls.append(opts)
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *args):
+            return False
+
+        def download(self, urls):
+            raise Exception("network down")
+
+    monkeypatch.setattr("yt_dlp.YoutubeDL", FakeYDL)
+    result = fetch_audio("dQw4w9wgGcQ", tmp_path)
+
+    assert result.status == "failed"
+    assert result.detail == "音声を取得できませんでした: network down"
+    assert len(calls) == 1
+
+
 def test_stream_date_prefers_release_timestamp_then_timestamp_then_upload_date():
     from datetime import datetime
 

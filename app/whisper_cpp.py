@@ -26,6 +26,17 @@ DOWNLOAD_TIMEOUT_SEC = 30
 _VERIFIED_FILES: dict[str, tuple[int, int, str]] = {}
 
 
+def read_whisper_cpp_json(path: Path) -> dict[str, Any]:
+    raw = path.read_bytes()
+    try:
+        text = raw.decode("utf-8")
+    except UnicodeDecodeError:
+        # whisper.cpp は日本語の途中で切れた UTF-8 を JSON に書くことがある。
+        text = raw.decode("utf-8", errors="replace")
+    payload = json.loads(text)
+    return payload if isinstance(payload, dict) else {}
+
+
 def parse_whisper_cpp_json(payload: dict[str, Any] | None) -> list[dict[str, Any]]:
     segments: list[dict[str, Any]] = []
     for item in (payload or {}).get("transcription") or []:
@@ -191,7 +202,7 @@ def transcribe_cpp_chunk(
             continue
     if process.returncode != 0:
         raise RuntimeError("WhisperモデルをGPUで読み込めませんでした" if use_gpu else "WhisperモデルをCPUで読み込めませんでした")
-    payload = json.loads(json_path.read_text(encoding="utf-8"))
+    payload = read_whisper_cpp_json(json_path)
     json_path.unlink(missing_ok=True)
     return parse_whisper_cpp_json(payload)
 
