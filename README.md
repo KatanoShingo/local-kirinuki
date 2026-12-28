@@ -41,7 +41,7 @@
 - Python 3.11 以上（無いときは `setup.bat` が入れます）
 - FFmpeg（`ffmpeg` / `ffprobe`。無いときは `setup.bat` が入れます）
 - Node.js 22 以上（yt-dlp の YouTube 取得用）
-- できれば NVIDIA GPU またはRadeon GPU（RX 6000 / 7000 / 9000 系）。画面に検出した GPU を表示します。Whisper のモデルと、文字起こしに使う装置（GPU / CPU）は画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。NVIDIA で CUDA が使えない場合、またはRadeonで Vulkan が使えない場合は CPU を使います。Radeonでは Vulkan の既定デバイスを使います。内蔵 GPU と対象Radeonが両方あるときは、実際に使う装置が画面の表示とずれることがあります。Radeonで使うときは、以前セットアップした環境でも `setup.bat` をもう一度実行してください
+- できれば NVIDIA GPU または Radeon GPU（RX 6000 / 7000 / 9000 系）。画面に検出した GPU を表示します。Whisper のモデルと、文字起こしに使う装置（GPU / CPU）は画面で選べます。文字起こしは日本語のみです。解析前と解析中に完了予測時間を出します。NVIDIA で CUDA が使えない場合、または Radeon で Vulkan が使えない場合は CPU を使います。Radeon では Vulkan の既定デバイスを使います。内蔵 GPU と対象の Radeon が両方あるときは、実際に使う装置が画面の表示とずれることがあります。Radeon で使うときは、以前セットアップした環境でも `setup.bat` をもう一度実行してください
 
 ## セットアップ
 
